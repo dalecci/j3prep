@@ -48,7 +48,9 @@ async function loadPlanner(force) {
       a.kid_durations = a.kid_durations || {};
       return a;
     });
-    P.rules = (r[2].data || []).map(function (x) { x.config = x.config || {}; return x; });
+    P.rules = (r[2].data || [])
+      .filter(function (x) { return !/^sched_/.test(x.type || ''); })   // kid schedule builder rows live here too
+      .map(function (x) { x.config = x.config || {}; return x; });
     P.plan = (r[3].data || [])[0] || null;
     if (P.plan) {
       P.plan.day_windows = (P.plan.day_windows && Object.keys(P.plan.day_windows).length)

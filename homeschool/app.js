@@ -200,6 +200,7 @@ async function loadAll() {
     state.progress = r[5].data || [];
     state.rewards = r[6].data || [];
     if (typeof loadGenerated === 'function') await loadGenerated();
+    if (typeof loadSched === 'function') await loadSched();
   } catch (e) {
     console.error('loadAll failed', e);
     toast('Sync error: ' + (e.message || e), 'error');
@@ -222,9 +223,10 @@ function plannedForDay(kidId, dayKey) {
 }
 
 // Tasks a kid should see on a given date.
-// A published plan wins; otherwise fall back to the fixed template + custom tasks.
+// The kid's own approved schedule wins, then a published plan; otherwise fall back to the fixed template + custom tasks.
 function tasksForDay(kidId, dayKey) {
-  const planned = plannedForDay(kidId, dayKey);
+  const own = typeof kidPlanForDay === 'function' ? kidPlanForDay(kidId, dayKey) : null;
+  const planned = own || plannedForDay(kidId, dayKey);
   if (planned) {
     const extra = state.custom.filter(function (c) {
       return c.task_date === dayKey && (c.kid_id === null || c.kid_id === kidId);
@@ -319,6 +321,7 @@ function renderLogin() {
 function openKid(kidId) {
   state.currentKidId = kidId; state.isAdmin = false;
   showScreen('kidScreen');
+  if (typeof sbKidTab === 'function') sbKidTab('day');
   renderKid();
 }
 function kidById(id) { return state.kids.find(function (k) { return k.id === id; }); }
@@ -582,6 +585,7 @@ function switchTab(tab) {
   document.querySelectorAll('#adminScreen .tabs button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
   document.querySelectorAll('#adminScreen .tab-content').forEach(function (c) { c.classList.toggle('hidden', c.dataset.tab !== tab); });
   if (tab === 'brain' && typeof openBrain === 'function') openBrain();
+  if (tab === 'kidsched' && typeof openKidSched === 'function') openKidSched();
 }
 function renderKidSwitchers() {
   ['kidSwitcherToday', 'kidSwitcherProg', 'kidSwitcherWeek'].forEach(function (id) {
@@ -601,6 +605,7 @@ function renderKidSwitchers() {
 function renderAdminAll() {
   renderOverview(); renderAdminWeek(); renderAdminToday(); renderAdminSchedule();
   renderAdminProgress(); renderAdminRewards(); renderAdminCustom();
+  if (typeof renderAdminSched === 'function') renderAdminSched();
 }
 
 // Parent weekly grid: tasks (rows) x Mon–Fri (cols), did ✓ / did-not ✗ per day.

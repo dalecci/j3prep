@@ -229,7 +229,88 @@
   .toast.error { border-color: var(--red); }
   .toast.success { border-color: var(--green); }
 
+  /* Kid schedule builder */
+  .sb-banner { display: flex; gap: 12px; align-items: center; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; border: 1px solid var(--border); background: var(--panel); }
+  .sb-banner-ico { font-size: 28px; flex: 0 0 auto; }
+  .sb-banner-title { font-weight: 800; font-size: 16px; }
+  .sb-banner-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .sb-banner.ok { background: var(--green-soft); border-color: rgba(16,185,129,0.4); }
+  .sb-banner.wait { background: var(--accent-soft); border-color: rgba(249,115,22,0.4); }
+  .sb-banner.back { background: var(--red-soft); border-color: rgba(239,68,68,0.4); }
+  .sb-savenote { font-size: 12px; color: var(--muted) !important; font-weight: 600; }
+  .sb-tray { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: 12px; background: var(--bg); border: 1px dashed var(--border); min-height: 56px; }
+  .sb-tray.over { border-color: var(--red); background: var(--red-soft); }
+  .sb-tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .sb-chip { --c: #3b82f6; background: var(--panel-2); background: color-mix(in srgb, var(--c) 24%, var(--panel-2)); border-left: 5px solid var(--c); border-radius: 10px; padding: 8px 10px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; min-width: 0; }
+  .sb-chip.sb-ro { cursor: default; touch-action: auto; }
+  .sb-chip-top { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; }
+  .sb-ico { flex: 0 0 auto; }
+  .sb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sb-min { font-size: 12px; font-weight: 600; color: var(--muted); flex: 0 0 auto; margin-left: 6px; }
+  .sb-chip-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .sb-warn { font-size: 11px; color: var(--warn); font-weight: 700; margin-top: 3px; white-space: normal; }
+  .sb-chip.in-tray.placed { opacity: 0.45; }
+  .sb-chip.sb-lifting { opacity: 0.25; }
+  .sb-chip.sb-ghost { position: fixed; z-index: 500; pointer-events: none; box-shadow: 0 12px 28px rgba(0,0,0,0.55); transform: rotate(2deg) scale(1.04); opacity: 0.95; margin: 0; }
+  .sb-x { flex: 0 0 auto; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .sb-x:hover { background: rgba(0,0,0,0.25); color: var(--text); }
+  .sb-pills { display: flex; gap: 6px; margin-bottom: 10px; background: var(--panel); padding: 4px; border-radius: 12px; border: 1px solid var(--border); }
+  .sb-pills button { flex: 1; padding: 8px 4px; border-radius: 8px; font-size: 13px; font-weight: 700; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  .sb-pills button span { font-size: 11px; font-weight: 600; }
+  .sb-pills button.full span { color: var(--green); }
+  .sb-pills button.active { background: var(--accent); color: #fff; }
+  .sb-pills button.active span { color: #fff; }
+  .sb-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .sb-day { background: var(--panel); border: 2px solid var(--border); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; min-height: 220px; min-width: 0; transition: border-color .12s, background .12s; }
+  .sb-day.sel { border-color: var(--accent); }
+  .sb-day.over { border-color: var(--blue); background: rgba(59,130,246,0.12); }
+  .sb-day.full .sb-count { color: var(--green); }
+  .sb-day-head { display: flex; justify-content: space-between; align-items: center; width: 100%; font-weight: 800; font-size: 14px; padding: 4px 4px 8px; text-align: left; }
+  .sb-count { font-size: 12px; color: var(--muted); font-weight: 700; }
+  .sb-blocks { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .sb-hint { color: var(--muted); font-size: 12px; text-align: center; padding: 28px 4px; font-style: italic; border: 1px dashed var(--border); border-radius: 10px; }
+  .sb-ins { height: 4px; border-radius: 2px; background: var(--blue); flex: 0 0 auto; }
+  .sb-day-foot { font-size: 11px; color: var(--muted); font-weight: 600; padding: 8px 4px 0; }
+  .sb-grid.ro .sb-day { min-height: 0; border-width: 1px; background: var(--bg); }
+  .sb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sb-actions button { font-size: 14px; }
+  .sb-actions .sb-send { margin-left: auto; padding: 12px 20px; font-size: 16px; font-weight: 800; box-shadow: 0 6px 20px rgba(249,115,22,0.3); }
+  .sb-actions .sb-send:disabled { opacity: 0.6; box-shadow: none; cursor: default; }
+  .sb-err { color: var(--red); font-size: 14px; font-weight: 600; min-height: 20px; margin: 10px 0 12px; }
+  .sb-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 600; overflow: hidden; }
+  .sb-confetti span { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 2px; animation: sbfall 1.7s ease-in forwards; }
+  @keyframes sbfall { to { top: 105%; transform: rotate(720deg); opacity: 0.6; } }
+  .sb-badge { background: var(--red); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 11px; margin-left: 4px; }
+  .pill.sb-muted { background: var(--panel-2); color: var(--muted); }
+  .sb-kidcard { background: var(--panel-2); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .sb-kidcard:last-child { margin-bottom: 0; }
+  .sb-kidcard-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; }
+  .sb-start { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .sb-start input { width: auto; padding: 6px 8px; font-size: 14px; background: var(--bg); }
+  .sb-kidcard .sb-grid { margin: 10px 0 0; }
+  .sb-approve { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+  .sb-approve input { flex: 1 1 200px; width: auto; background: var(--bg); }
+  .sb-item-row, .sb-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 8px; background: var(--panel-2); border-radius: 10px; margin-bottom: 6px; }
+  .sb-add { background: transparent; border: 1px dashed var(--border); margin: 10px 0 0; }
+  .sb-item-row input, .sb-item-row select, .sb-add input { background: var(--bg); padding: 8px; font-size: 14px; }
+  .sb-dot { width: 22px; height: 22px; border-radius: 50%; flex: 0 0 auto; border: 2px solid rgba(255,255,255,0.35); }
+  .sb-f-icon { width: 46px !important; flex: 0 0 auto; text-align: center; }
+  .sb-f-name { flex: 1 1 150px; width: auto !important; min-width: 0; }
+  .sb-f-num { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+  .sb-f-num input { width: 62px !important; text-align: center; }
+  .sb-f-res { width: auto !important; flex: 0 0 auto; }
+  .sb-who { display: flex; gap: 4px; flex: 0 0 auto; }
+  .sb-who button { padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--bg); color: var(--muted); text-decoration: line-through; }
+  .sb-who button.on { color: #fff; text-decoration: none; }
+  @media (max-width: 719px) {
+    .sb-grid:not(.ro) { grid-template-columns: 1fr; }
+    .sb-grid:not(.ro) .sb-day:not(.sel) { display: none; }
+    .sb-grid.ro { grid-template-columns: 1fr; }
+    .sb-actions .sb-send { margin-left: 0; width: 100%; }
+  }
+
   @media (min-width: 720px) {
+    .sb-pills { display: none; }
     .tile-grid { grid-template-columns: repeat(4, 1fr); }
   }
 </style>
@@ -277,6 +358,14 @@
     </div>
   </div>
 
+  <div class="tabs" id="kidTabs">
+    <button class="active" data-ktab="day">My day</button>
+    <button data-ktab="sched">📅 My schedule</button>
+  </div>
+
+  <div id="kidTabSched" class="hidden"><div id="kidSched"></div></div>
+
+  <div id="kidTabDay">
   <div id="kidCongrats" class="hidden"></div>
 
   <div class="card">
@@ -310,6 +399,7 @@
     <h3>Weekly rewards</h3>
     <div id="kidRewards"></div>
   </div>
+  </div>
 </div>
 
 <!-- ADMIN / PARENT VIEW -->
@@ -325,6 +415,7 @@
     <button data-tab="week">Week</button>
     <button data-tab="today">Today</button>
     <button data-tab="schedule">Schedule</button>
+    <button data-tab="kidsched">Kid schedules</button>
     <button data-tab="progress">Ascend</button>
     <button data-tab="rewards">Rewards</button>
     <button data-tab="calendar">Calendar</button>
@@ -403,6 +494,11 @@
     </div>
   </div>
 
+  <!-- Kid-built schedules: blocks + approvals -->
+  <div class="tab-content hidden" data-tab="kidsched">
+    <div id="adminSched"></div>
+  </div>
+
   <!-- Ascend progress editor -->
   <div class="tab-content hidden" data-tab="progress">
     <div class="kid-switcher" id="kidSwitcherProg"></div>
@@ -461,8 +557,9 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<script src="app.js"></script>
-<script src="planner-engine.js"></script>
-<script src="planner.js"></script>
+<script src="app.js?v=20261201"></script>
+<script src="planner-engine.js?v=20261201"></script>
+<script src="planner.js?v=20261201"></script>
+<script src="schedule-builder.js?v=20261201"></script>
 </body>
 </html>
