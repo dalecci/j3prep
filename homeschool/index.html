@@ -241,7 +241,7 @@
   .sb-tray { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: 12px; background: var(--bg); border: 1px dashed var(--border); min-height: 56px; }
   .sb-tray.over { border-color: var(--red); background: var(--red-soft); }
   .sb-tip { font-size: 12px; color: var(--muted); margin-top: 8px; }
-  .sb-chip { --c: #3b82f6; background: var(--panel-2); background: color-mix(in srgb, var(--c) 24%, var(--panel-2)); border-left: 5px solid var(--c); border-radius: 10px; padding: 8px 10px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; min-width: 0; }
+  .sb-chip { --c: #3b82f6; background: var(--panel-2); background: color-mix(in srgb, var(--c) 24%, var(--panel-2)); border-left: 5px solid var(--c); border-radius: 10px; padding: 8px 10px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x pan-y; min-width: 0; }
   .sb-chip.sb-ro { cursor: default; touch-action: auto; }
   .sb-chip-top { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; }
   .sb-ico { flex: 0 0 auto; }
@@ -251,6 +251,7 @@
   .sb-warn { font-size: 11px; color: var(--warn); font-weight: 700; margin-top: 3px; white-space: normal; }
   .sb-chip.in-tray.placed { opacity: 0.45; }
   .sb-chip.sb-lifting { opacity: 0.25; }
+  .sb-chip.sb-holding { transition: transform .25s ease-out, box-shadow .25s; transform: scale(1.04); box-shadow: 0 6px 16px rgba(0,0,0,0.45); z-index: 3; }
   .sb-chip.sb-ghost { position: fixed; z-index: 500; pointer-events: none; box-shadow: 0 12px 28px rgba(0,0,0,0.55); transform: rotate(2deg) scale(1.04); opacity: 0.95; margin: 0; }
   .sb-x { flex: 0 0 auto; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); font-size: 12px; }
   .sb-x:hover { background: rgba(0,0,0,0.25); color: var(--text); }
@@ -260,7 +261,44 @@
   .sb-pills button.full span { color: var(--green); }
   .sb-pills button.active { background: var(--accent); color: #fff; }
   .sb-pills button.active span { color: #fff; }
-  .sb-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .sb-grid { display: grid; grid-template-columns: 44px repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+  .sb-grid.ro { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  /* Calendar (kid builder): a time gutter, then one column per day */
+  .sb-top { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 6px 0 2px; margin-top: -6px; }
+  .sb-top .card { margin-bottom: 8px; padding: 12px; }
+  .sb-top .card h3 { margin-bottom: 8px; }
+  .sb-top + .sb-tip { margin: 0 0 12px; }
+  .sb-gutter { padding-top: 76px; min-width: 0; }
+  .sb-hours { position: relative; }
+  .sb-hours span { position: absolute; right: 2px; transform: translateY(-50%); font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .sb-day.cal { padding: 6px 4px 4px; min-height: 0; }
+  .sb-day.cal .sb-day-head { height: 32px; padding: 0 4px; white-space: nowrap; overflow: hidden; }
+  .sb-day.cal .sb-st { height: 30px; padding: 0 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .sb-cal { position: relative; border-radius: 8px; background-color: var(--bg);
+    background-image: linear-gradient(to bottom, rgba(255,255,255,0.13) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px);
+    background-size: 100% 120px, 100% 60px; }
+  .sb-pre { position: absolute; left: 0; right: 0; top: 0; border-radius: 8px 8px 0 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,0.07) 0 6px, transparent 6px 12px); }
+  .sb-cal .sb-hint { position: absolute; left: 6px; right: 6px; padding: 18px 4px; }
+  .sb-chip.sb-ev { position: absolute; left: 2px; right: 2px; padding: 5px 4px 4px 8px; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--bg); }
+  .sb-ev .sb-chip-top { font-size: 13px; }
+  .sb-ev .sb-chip-meta { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-ev.sm, .sb-ev.xs { padding-top: 0; padding-bottom: 0; display: flex; align-items: center; }
+  .sb-ev.sm .sb-chip-top, .sb-ev.xs .sb-chip-top { width: 100%; }
+  .sb-ev.xs .sb-chip-top { font-size: 11px; line-height: 1; }
+  .sb-ev .sb-min { margin-left: 2px; font-size: 11px; }
+  .sb-ev .sb-x { width: 26px; height: 26px; }
+  .sb-ev.sm .sb-x { height: 22px; }
+  .sb-ev.xs .sb-x { height: 16px; font-size: 10px; }
+  .sb-ev.clash { outline: 2px solid var(--warn); outline-offset: -2px; }
+  .sb-ev.sb-holding { transform: scale(1.02); }
+  .sb-drop { position: absolute; left: 2px; right: 2px; z-index: 5; pointer-events: none; border: 2px dashed var(--blue); background: rgba(59,130,246,0.25); border-radius: 8px; font-size: 11px; font-weight: 800; color: #fff; padding: 1px 6px; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+  .sb-drop.bump { border-color: var(--warn); background: rgba(245,158,11,0.3); }
+  .sb-drop.bad { border-color: var(--red); background: var(--red-soft); }
+  .sb-modal { position: fixed; inset: 0; z-index: 700; background: rgba(2,6,23,0.7); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .sb-modal-card { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 20px; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+  .sb-modal-title { font-size: 18px; font-weight: 800; }
+  .sb-modal-text { font-size: 15px; line-height: 1.45; color: var(--text); margin-bottom: 6px; }
+  .sb-modal-card button { padding: 14px; font-size: 16px; font-weight: 700; width: 100%; }
   .sb-day { background: var(--panel); border: 2px solid var(--border); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; min-height: 220px; min-width: 0; transition: border-color .12s, background .12s; }
   .sb-day.sel { border-color: var(--accent); }
   .sb-day.over { border-color: var(--blue); background: rgba(59,130,246,0.12); }
@@ -313,7 +351,12 @@
   .sb-who button { padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--bg); color: var(--muted); text-decoration: line-through; }
   .sb-who button.on { color: #fff; text-decoration: none; }
   @media (max-width: 719px) {
-    .sb-grid:not(.ro) { grid-template-columns: 1fr; }
+    .sb-grid:not(.ro) { grid-template-columns: 44px minmax(0, 1fr); }
+    .sb-tray { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+    .sb-tray::-webkit-scrollbar { display: none; }
+    .sb-tray .sb-chip { flex: 0 0 auto; max-width: 70vw; }
+    .sb-top .sb-pills { margin-bottom: 4px; }
+    .sb-actions button { flex: 1 1 100%; }
     .sb-grid:not(.ro) .sb-day:not(.sel) { display: none; }
     .sb-grid.ro { grid-template-columns: 1fr; }
     .sb-sendgroup { margin-left: 0; width: 100%; }
@@ -321,7 +364,13 @@
   }
 
   @media (min-width: 720px) {
-    .sb-pills { display: none; }
+    /* wide screens: the day pills line up with the calendar columns and stay in view while scrolling */
+    .sb-top .sb-pills { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0 0 0 50px; padding: 4px 0; background: var(--bg); border: 0; border-radius: 0; }
+    .sb-top .sb-pills button { flex-direction: row; justify-content: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); font-size: 14px; }
+    .sb-top .sb-pills button.active { background: var(--accent); border-color: var(--accent); }
+    .sb-day.cal .sb-day-head { display: none; }
+    .sb-gutter { padding-top: 38px; }
+    .sb-top .card { margin-bottom: 4px; }
     .tile-grid { grid-template-columns: repeat(4, 1fr); }
   }
 </style>
@@ -571,6 +620,6 @@
 <script src="app.js?v=20261201b"></script>
 <script src="planner-engine.js?v=20261201b"></script>
 <script src="planner.js?v=20261201b"></script>
-<script src="schedule-builder.js?v=20261201b"></script>
+<script src="schedule-builder.js?v=20261202b"></script>
 </body>
 </html>

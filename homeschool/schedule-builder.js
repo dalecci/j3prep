@@ -1,13 +1,16 @@
 // ============ KID SCHEDULE BUILDER ============
-// Kids drag blocks into a Mon–Fri week and send days for approval (one day or all of them).
+// Kids drag blocks onto a Mon–Fri calendar at the times they want and send days for approval
+// (one day or all of them). They do not have to use every block.
 // A parent approves days one at a time or all together. An approved day becomes that kid's
 // schedule for that weekday everywhere (Today, Week, Family Board); other days keep the regular one.
 //
 // Storage: rows in homeschool_rules (no new tables needed)
 //   type 'sched_item'  label = block name, config = { icon, minutes, points, kid_ids[], resource, color, sort, repeat }
-//                      repeat = a break: optional, and can be used several times in one day
-//   type 'sched_week'  config = { kid_id, start, rev, days{0..4:[itemId]}, st{0..4:status}, notes{0..4:text},
-//                                 submitted_at, approved{days{0..4:[itemId]}} }   status = draft|submitted|approved|returned
+//                      repeat = a break: can be used several times in one day
+//   type 'sched_week'  config = { kid_id, start, rev, days{0..4:[entry]}, st{0..4:status}, notes{0..4:text},
+//                                 submitted_at, approved{days{0..4:[entry]}} }   status = draft|submitted|approved|returned
+//                      entry = 'itemId@minutes' (minutes after midnight the block starts).
+//                      Older rows held just 'itemId' in order; those get times one after the other from `start`.
 // The Brain planner ignores every type starting with 'sched_'.
 
 const SB = { items: [], weeks: {}, selDay: 0, saveTimer: null, drag: null, open: {}, bound: false,
@@ -17,8 +20,32 @@ const SB_DAYS_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 const SB_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f97316', '#06b6d4', '#ec4899', '#eab308', '#ef4444'];
 const SB_DEFAULT_START = '09:15';   // same start as the regular daily schedule
 const SB_RESOURCES = { computer: '🖥️ computer', basket: '🏀 basket' };
+const SB_PPM = 2;      // calendar: pixels per minute
+const SB_SNAP = 5;     // blocks snap to 5 minutes
+const SB_HOLD = 280;   // touch: hold this long (ms) to pick a block up
 
 // ---------- data ----------
+// An entry is 'itemId@startMinute'. Older ones are just 'itemId'.
+function sbE(s) {
+  s = String(s);
+  const i = s.indexOf('@');
+  return i < 0 ? { id: s, t: null } : { id: s.slice(0, i), t: parseInt(s.slice(i + 1), 10) || 0 };
+}
+function sbMins(id) { const it = sbItem(id); return it ? (parseInt(it.config.minutes, 10) || 0) : 30; }
+// Give every entry a time: ones without a time go one after the other, after the timed ones (or from `start`).
+function sbTimed(list, start) {
+  list = list || [];
+  if (!list.some(function (s) { return sbE(s).t === null; })) return list;
+  let t = timeToMin(start || SB_DEFAULT_START);
+  list.forEach(function (s) { const e = sbE(s); if (e.t !== null) t = Math.max(t, e.t + sbMins(e.id)); });
+  return list.map(function (s) {
+    const e = sbE(s);
+    if (e.t !== null) return s;
+    const out = e.id + '@' + t;
+    t += sbMins(e.id);
+    return out;
+  });
+}
 function sbNormWeek(cfg, kidId) {
   cfg = cfg || {};
   cfg.kid_id = cfg.kid_id || kidId;
@@ -30,22 +57,22 @@ function sbNormWeek(cfg, kidId) {
   cfg.notes = cfg.notes || {};
   const old = cfg.status;              // older rows had one status for the whole week
   for (let d = 0; d < 5; d++) {
-    if (!Array.isArray(cfg.days[d])) cfg.days[d] = [];
+    cfg.days[d] = sbTimed(Array.isArray(cfg.days[d]) ? cfg.days[d] : [], cfg.start);
     if (!cfg.st[d]) cfg.st[d] = old || 'draft';
     if (cfg.notes[d] == null) cfg.notes[d] = (old === 'returned' && cfg.note) || '';
+  }
+  if (cfg.approved) {
+    cfg.approved.days = cfg.approved.days || {};
+    for (let d = 0; d < 5; d++) { cfg.approved.days[d] = sbTimed(Array.isArray(cfg.approved.days[d]) ? cfg.approved.days[d] : [], cfg.start); }
   }
   // A page still open from before this update sends the whole week at once: count that for every day.
   if (hadSt && old === 'submitted') {
     for (let d = 0; d < 5; d++) {
-      const same = cfg.approved && cfg.approved.days && (cfg.approved.days[d] || []).join() === cfg.days[d].join();
+      const same = cfg.approved && cfg.approved.days[d].join() === cfg.days[d].join();
       if (cfg.days[d].length && !(cfg.st[d] === 'approved' && same)) cfg.st[d] = 'submitted';
     }
   }
   delete cfg.status; delete cfg.note;
-  if (cfg.approved) {
-    cfg.approved.days = cfg.approved.days || {};
-    for (let d = 0; d < 5; d++) { if (!Array.isArray(cfg.approved.days[d])) cfg.approved.days[d] = []; }
-  }
   return cfg;
 }
 function sbHasDirty(kidId) {
@@ -95,49 +122,56 @@ function sbItemsForKid(kidId) {
     return !ids.length || ids.indexOf(kidId) >= 0;
   });
 }
-// The blocks a day must contain (breaks are optional).
-function sbRequired(kidId) { return sbItemsForKid(kidId).filter(function (i) { return !i.config.repeat; }); }
 function sbWeek(kidId) {
   if (!SB.weeks[kidId]) SB.weeks[kidId] = { id: null, type: 'sched_week', config: sbNormWeek({}, kidId) };
   return SB.weeks[kidId];
 }
-// Keep only block ids that still exist and belong to this kid. Only breaks may repeat.
-function sbClean(kidId, ids) {
-  const ok = {}, out = [];
+// Keep only entries whose block still exists and belongs to this kid. Only breaks may repeat.
+function sbClean(kidId, list) {
+  const ok = {}, seen = {}, out = [];
   sbItemsForKid(kidId).forEach(function (i) { ok[i.id] = i.config.repeat ? 2 : 1; });
-  (ids || []).forEach(function (id) { if (ok[id] === 2 || (ok[id] === 1 && out.indexOf(id) < 0)) out.push(id); });
+  (list || []).forEach(function (s) {
+    const id = sbE(s).id;
+    if (ok[id] === 2 || (ok[id] === 1 && !seen[id])) { seen[id] = 1; out.push(s); }
+  });
   return out;
 }
-function sbPlaced(kidId, ids) {       // how many of the required blocks are in this day
-  const have = sbClean(kidId, ids);
-  return sbRequired(kidId).filter(function (i) { return have.indexOf(i.id) >= 0; }).length;
-}
-function sbFull(kidId, ids) { const n = sbRequired(kidId).length; return n > 0 && sbPlaced(kidId, ids) === n; }
+function sbHas(kidId, list) { return sbClean(kidId, list).length > 0; }   // a day with at least one block
 function sbLive(c, d) { return !!(c.approved && c.approved.days[d] && c.approved.days[d].length); }
-function sbTimeline(start, ids) {
-  let t = timeToMin(start || SB_DEFAULT_START);
-  return ids.map(function (id, idx) {
-    const it = sbItem(id), m = parseInt(it.config.minutes, 10) || 0;
-    const b = { item: it, idx: idx, start: t, end: t + m };
-    t += m;
-    return b;
+// The day as blocks in time order: [{ item, idx, start, end }]. Blocks never overlap: if a parent made
+// a block longer after it was placed, the ones after it slide down.
+function sbLayout(kidId, list, start) {
+  const ev = sbTimed(sbClean(kidId, list), start).map(function (s, n) {
+    const e = sbE(s);
+    return { item: sbItem(e.id), start: e.t, n: n };
   });
+  ev.sort(function (a, b) { return a.start - b.start || a.n - b.n; });
+  let t = 0;
+  ev.forEach(function (b, i) {
+    if (b.start < t) b.start = t;
+    b.end = b.start + (parseInt(b.item.config.minutes, 10) || 0);
+    b.idx = i;
+    t = b.end;
+  });
+  return ev;
 }
+function sbPack(blocks) { return blocks.map(function (b) { return b.item.id + '@' + b.start; }); }
 function sbFmt(min) {
   const h = Math.floor(min / 60) % 24, m = min % 60;
   return (((h + 11) % 12) + 1) + ':' + pad(m);
 }
+function sbDur(m) { return m + ' minute' + (m === 1 ? '' : 's'); }
 // Shared computer / basket: which of this kid's blocks overlap a sibling's on day d?
-function sbClashes(kidId, d, start, ids) {
+function sbClashes(kidId, d, start, list) {
   const out = {};
-  const mine = sbTimeline(start, sbClean(kidId, ids)).filter(function (b) { return b.item.config.resource; });
+  const mine = sbLayout(kidId, list, start).filter(function (b) { return b.item.config.resource; });
   if (!mine.length) return out;
   state.kids.forEach(function (k) {
     if (k.id === kidId || !SB.weeks[k.id]) return;
     const c = SB.weeks[k.id].config;
     const theirs = c.st[d] === 'submitted' ? c.days[d] : (sbLive(c, d) ? c.approved.days[d] : null);
     if (!theirs) return;
-    sbTimeline(c.start, sbClean(k.id, theirs)).forEach(function (o) {
+    sbLayout(k.id, theirs, c.start).forEach(function (o) {
       if (!o.item.config.resource) return;
       mine.forEach(function (m) {
         if (m.item.config.resource === o.item.config.resource && m.start < o.end && o.start < m.end) {
@@ -161,10 +195,10 @@ function kidPlanForDay(kidId, dayKey) {
   const p = dayKey.split('-');
   const d = (new Date(+p[0], +p[1] - 1, +p[2]).getDay() + 6) % 7;
   if (d > 4) return null;
-  const ids = sbClean(kidId, w.config.approved.days[d]);
-  if (!ids.length) return null;
+  const blocks = sbLayout(kidId, w.config.approved.days[d], w.config.start);
+  if (!blocks.length) return null;
   const used = {};
-  return sbTimeline(w.config.start, ids).map(function (b) {
+  return blocks.map(function (b) {
     const c = b.item.config, n = used[b.item.id] || 0;
     used[b.item.id] = n + 1;
     return { id: sbOccId(b.item.id, n), title: b.item.label, icon: c.icon || '📌', start_time: minToTime(b.start),
@@ -240,7 +274,7 @@ function sbRestorePending(kidId) {
     const c = sbWeek(kidId).config;
     Object.keys(o.days).forEach(function (d) {
       if (!(+d >= 0 && +d < 5) || !Array.isArray(o.days[d].ids)) return;
-      c.days[d] = o.days[d].ids; c.st[d] = o.days[d].st === 'submitted' ? 'submitted' : 'draft';
+      c.days[d] = sbTimed(o.days[d].ids, c.start); c.st[d] = o.days[d].st === 'submitted' ? 'submitted' : 'draft';
       sbMark(kidId, d);
     });
     if (sbHasDirty(kidId)) sbQueueSave();
@@ -310,53 +344,93 @@ function sbChipHtml(it, opts) {
   opts = opts || {};
   const c = it.config;
   let h = '<div class="sb-chip' + (opts.cls ? ' ' + opts.cls : '') + (c.repeat ? ' sb-break' : '') + '" data-item="' + it.id + '"' +
-    (opts.day != null ? ' data-day="' + opts.day + '" data-idx="' + opts.idx + '"' : '') + ' style="--c:' + sbItemColor(it) + '">' +
-    '<div class="sb-chip-top"><span class="sb-ico">' + escapeHtml(c.icon || '📌') + '</span>' +
+    (opts.day != null ? ' data-day="' + opts.day + '" data-idx="' + opts.idx + '"' : '') +
+    (opts.title ? ' title="' + escapeHtml(opts.title) + '"' : '') +
+    ' style="--c:' + sbItemColor(it) + (opts.style ? ';' + opts.style : '') + '">' +
+    '<div class="sb-chip-top"><span class="sb-ico">' + escapeHtml(opts.warn && opts.noWarnText ? '⚠️' : (c.icon || '📌')) + '</span>' +
     '<span class="sb-name">' + escapeHtml(it.label) + '</span>';
+  if (opts.side) h += '<span class="sb-min">' + opts.side + '</span>';
   if (opts.removable) h += '<button class="sb-x" data-act="rm" data-day="' + opts.day + '" data-idx="' + opts.idx + '" aria-label="Remove">✕</button>';
   else if (opts.tray) h += '<span class="sb-min">' + (opts.tag ? opts.tag + ' ' : '') + (parseInt(c.minutes, 10) || 0) + ' min</span>';
   h += '</div>';
   if (opts.meta) h += '<div class="sb-chip-meta">' + opts.meta + '</div>';
-  if (opts.warn) h += '<div class="sb-warn">⚠ ' + escapeHtml(opts.warn) + '</div>';
+  if (opts.warn && !opts.noWarnText) h += '<div class="sb-warn">⚠ ' + escapeHtml(opts.warn) + '</div>';
   return h + '</div>';
 }
-// One day column. mode 'kid' = editable builder, 'parent' = read-only with approve buttons.
-function sbDayHtml(kidId, d, c, mode) {
-  const kid = mode === 'kid', st = c.st[d], live = sbLive(c, d);
-  const showLive = !kid && st !== 'submitted' && st !== 'approved' && live;   // parent sees what is in use
-  const ids = sbClean(kidId, showLive ? c.approved.days[d] : c.days[d]);
-  const tl = sbTimeline(c.start, ids);
-  const clashes = sbClashes(kidId, d, c.start, ids);
-  const need = sbRequired(kidId).length, have = sbPlaced(kidId, ids), full = need > 0 && have === need;
-  let tag = '', tagCls = '';
-  if (st === 'submitted') { tag = kid ? '⏳ Sent — waiting' : '⏳ Waiting for you'; tagCls = 'wait'; }
-  else if (st === 'approved' && full) { tag = kid ? '✅ Approved' : '✅ Approved · in use'; tagCls = 'ok'; }
-  else if (st === 'approved') { tag = '🆕 A block changed'; tagCls = 'back'; }
-  else if (st === 'returned') { tag = '↩ Sent back' + (c.notes[d] ? ': “' + c.notes[d] + '”' : ''); tagCls = 'back'; }
-  else if (live) { tag = kid ? '✏️ Changing (old one still on)' : '✅ In use · kid is changing it'; tagCls = kid ? '' : 'ok'; }
-  else if (!kid) tag = ids.length ? '🛠️ Still building' : '';
-
-  let h = '<div class="sb-day' + (kid && d === SB.selDay ? ' sel' : '') + (full ? ' full' : '') + '" data-day="' + d + '">' +
-    '<' + (kid ? 'button data-act="sel" data-day="' + d + '"' : 'div') + ' class="sb-day-head"><span>' + SB_DAYS_LONG[d] + '</span>' +
-    '<span class="sb-count">' + (full ? '✓' : have + '/' + need) + '</span></' + (kid ? 'button' : 'div') + '>' +
-    (tag ? '<div class="sb-st ' + tagCls + '">' + escapeHtml(tag) + '</div>' : '');
-  if (!kid && st === 'submitted') {
+// The little status line at the top of a day.
+function sbDayTag(kid, c, d, n) {
+  const st = c.st[d], live = sbLive(c, d);
+  if (st === 'submitted') return { t: kid ? '⏳ Sent — waiting' : '⏳ Waiting for you', cls: 'wait' };
+  if (st === 'approved' && n) return { t: kid ? '✅ Approved' : '✅ Approved · in use', cls: 'ok' };
+  if (st === 'approved') return { t: '🆕 A block changed', cls: 'back' };
+  if (st === 'returned') return { t: '↩ Sent back' + (c.notes[d] ? ': “' + c.notes[d] + '”' : ''), cls: 'back' };
+  if (live) return { t: kid ? '✏️ Changing (old one still on)' : '✅ In use · kid is changing it', cls: kid ? '' : 'ok' };
+  if (!kid) return { t: n ? '🛠️ Still building' : '', cls: '' };
+  return { t: '', cls: '' };
+}
+// PARENT: one day as a read-only list with approve buttons.
+function sbDayHtml(kidId, d, c) {
+  const st = c.st[d];
+  const showLive = st !== 'submitted' && st !== 'approved' && sbLive(c, d);   // parent sees what is in use
+  const list = showLive ? c.approved.days[d] : c.days[d];
+  const tl = sbLayout(kidId, list, c.start);
+  const clashes = sbClashes(kidId, d, c.start, list);
+  const tag = sbDayTag(false, c, d, tl.length);
+  let h = '<div class="sb-day' + (tl.length ? ' full' : '') + '" data-day="' + d + '">' +
+    '<div class="sb-day-head"><span>' + SB_DAYS_LONG[d] + '</span><span class="sb-count">' + (tl.length || '') + '</span></div>' +
+    (tag.t ? '<div class="sb-st ' + tag.cls + '">' + escapeHtml(tag.t) + '</div>' : '');
+  if (st === 'submitted') {
     h += '<div class="sb-day-acts"><button class="btn-primary" data-act="approve" data-day="' + d + '">✓ Approve</button>' +
       '<button class="btn-secondary" data-act="sendback" data-day="' + d + '" title="Send back">↩ Back</button></div>';
   }
   h += '<div class="sb-blocks">';
   tl.forEach(function (b) {
-    h += sbChipHtml(b.item, { day: d, idx: b.idx, removable: kid, cls: kid ? '' : 'sb-ro',
-      meta: sbFmt(b.start) + ' · ' + (b.end - b.start) + ' min', warn: clashes[b.item.id] });
+    h += sbChipHtml(b.item, { day: d, idx: b.idx, cls: 'sb-ro',
+      meta: sbFmt(b.start) + ' – ' + sbFmt(b.end) + ' · ' + (b.end - b.start) + ' min', warn: clashes[b.item.id] });
   });
-  if (!tl.length) h += '<div class="sb-hint">' + (kid ? 'Drop blocks here' : 'Nothing yet') + '</div>';
+  if (!tl.length) h += '<div class="sb-hint">Nothing yet</div>';
   h += '</div><div class="sb-day-foot">' + (tl.length ? sbFmt(tl[0].start) + ' – ' + sbFmt(tl[tl.length - 1].end) : 'Starts ' + sbFmt(timeToMin(c.start))) + '</div>';
   return h + '</div>';
 }
-// Which days could be sent right now (finished, and not already sent or approved)?
+// KID: the hours the calendar shows. Always leaves an empty hour after the last block.
+function sbRange(kidId, c) {
+  const s = timeToMin(c.start);
+  let lo = s, hi = s;
+  sbItemsForKid(kidId).forEach(function (i) { if (!i.config.repeat) hi += parseInt(i.config.minutes, 10) || 0; });
+  for (let d = 0; d < 5; d++) {
+    sbLayout(kidId, c.days[d], c.start).forEach(function (b) { lo = Math.min(lo, b.start); hi = Math.max(hi, b.end); });
+  }
+  lo = Math.floor(lo / 60) * 60;
+  hi = Math.max(Math.ceil(hi / 60) * 60 + 60, lo + 360);
+  return { lo: lo, hi: Math.min(hi, 1440) };
+}
+// KID: one day as a calendar column. Blocks sit at their time and are as tall as they are long.
+function sbCalDayHtml(kidId, d, c, rg) {
+  const tl = sbLayout(kidId, c.days[d], c.start);
+  const clashes = sbClashes(kidId, d, c.start, c.days[d]);
+  const tag = sbDayTag(true, c, d, tl.length);
+  const pre = (timeToMin(c.start) - rg.lo) * SB_PPM;
+  let h = '<div class="sb-day cal' + (d === SB.selDay ? ' sel' : '') + (tl.length ? ' full' : '') + '" data-day="' + d + '">' +
+    '<button data-act="sel" data-day="' + d + '" class="sb-day-head"><span>' + SB_DAYS_LONG[d] + '</span>' +
+    '<span class="sb-count">' + (tl.length ? tl.length + (tl.length > 1 ? ' blocks' : ' block') : '') + '</span></button>' +
+    '<div class="sb-st ' + tag.cls + '" title="' + escapeHtml(tag.t) + '">' + escapeHtml(tag.t) + '</div>' +
+    '<div class="sb-cal" style="height:' + ((rg.hi - rg.lo) * SB_PPM) + 'px">' +
+    (pre > 0 ? '<div class="sb-pre" style="height:' + pre + 'px"></div>' : '');
+  tl.forEach(function (b) {
+    const m = b.end - b.start, px = Math.max(m * SB_PPM, 18), warn = clashes[b.item.id];
+    const size = px < 26 ? ' xs' : px < 46 ? ' sm' : '';
+    h += sbChipHtml(b.item, { day: d, idx: b.idx, removable: true, cls: 'sb-ev' + size + (warn ? ' clash' : ''),
+      style: 'top:' + ((b.start - rg.lo) * SB_PPM) + 'px;height:' + (px - 2) + 'px',
+      side: size ? sbFmt(b.start) : '', meta: size ? '' : sbFmt(b.start) + ' – ' + sbFmt(b.end) + ' · ' + m + ' min',
+      warn: warn, noWarnText: px < 70, title: warn || '' });
+  });
+  if (!tl.length) h += '<div class="sb-hint" style="top:' + (pre + 12) + 'px">Drag blocks here</div>';
+  return h + '</div></div>';
+}
+// Which days could be sent right now (something in them, and not already sent or approved)?
 function sbSendable(kidId, c) {
   const out = [];
-  for (let d = 0; d < 5; d++) { if (sbFull(kidId, c.days[d]) && c.st[d] !== 'submitted' && c.st[d] !== 'approved') out.push(d); }
+  for (let d = 0; d < 5; d++) { if (sbHas(kidId, c.days[d]) && c.st[d] !== 'submitted' && c.st[d] !== 'approved') out.push(d); }
   return out;
 }
 function sbNames(days) { return days.map(function (d) { return SB_DAYS[d]; }).join(', '); }
@@ -366,53 +440,63 @@ function sbKidBanner(kidId, c) {
   const parts = [];
   if (by.approved.length) parts.push('✅ Approved: ' + sbNames(by.approved));
   if (by.submitted.length) parts.push('⏳ Waiting: ' + sbNames(by.submitted));
-  if (by.returned.length) parts.push('↩ Fix: ' + sbNames(by.returned));
+  if (by.returned.length) parts.push('↩ Fix: ' + by.returned.map(function (d) { return SB_DAYS[d] + (c.notes[d] ? ' (“' + c.notes[d] + '”)' : ''); }).join(', '));
   const sub = parts.join('  ·  ');
   if (by.returned.length) return { cls: 'back', icon: '↩️', title: 'Sent back to fix', sub: sub };
   if (by.approved.length === 5) return { cls: 'ok', icon: '✅', title: 'Approved! This is your week', sub: 'Want to change a day? Move things around and send that day again.' };
   if (by.submitted.length) return { cls: 'wait', icon: '⏳', title: 'Sent! Waiting for approval', sub: sub };
   if (by.approved.length) return { cls: 'ok', icon: '✅', title: by.approved.length + ' of 5 days approved', sub: sub };
-  return { cls: 'draft', icon: '🛠️', title: 'Build your week', sub: 'Put every block in a day, then send it. Send one day at a time or all of them together.' };
+  return { cls: 'draft', icon: '🛠️', title: 'Build your week', sub: 'Drag blocks onto the calendar at the times you want. You do not have to use every block. Send one day at a time or all of them together.' };
 }
+function sbHourLabel(min) { const h = Math.floor(min / 60) % 24; return (((h + 11) % 12) + 1) + (h < 12 ? ' AM' : ' PM'); }
 function renderKidSched() {
   const el = document.getElementById('kidSched');
   const kidId = state.currentKidId;
   if (!el || !kidById(kidId)) return;
   const items = sbItemsForKid(kidId);
-  if (!sbRequired(kidId).length) {
+  if (!items.length) {
     el.innerHTML = '<div class="card"><div class="empty">No blocks yet. A parent adds them in Parent / Coach → Kid schedules.</div></div>';
     return;
   }
+  const oldTray = document.getElementById('sbTray'), trayX = oldTray ? oldTray.scrollLeft : 0;
   const c = sbWeek(kidId).config, sd = SB.selDay, dayName = SB_DAYS_LONG[sd];
   const bn = sbKidBanner(kidId, c);
-  const sel = sbClean(kidId, c.days[sd]);
+  const sel = sbClean(kidId, c.days[sd]).map(function (s) { return sbE(s).id; });
+  const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   let h = '<div class="sb-banner ' + bn.cls + '"><div class="sb-banner-ico">' + bn.icon + '</div><div><div class="sb-banner-title">' +
     escapeHtml(bn.title) + '</div><div class="sb-banner-sub">' + escapeHtml(bn.sub) + '</div></div></div>';
 
-  h += '<div class="card"><h3>My blocks <span class="h3-right sb-savenote" id="sbSaveNote">' + sbSaveText() + '</span></h3>' +
+  h += '<div class="sb-top"><div class="card"><h3>My blocks <span class="h3-right sb-savenote" id="sbSaveNote">' + sbSaveText() + '</span></h3>' +
     '<div class="sb-tray" id="sbTray">';
   items.forEach(function (it) {
     const n = sel.filter(function (x) { return x === it.id; }).length;
     if (it.config.repeat) h += sbChipHtml(it, { tray: true, tag: n ? '×' + n : '🔁', cls: 'in-tray' });
     else h += sbChipHtml(it, { tray: true, tag: n ? '✓' : '', cls: 'in-tray' + (n ? ' placed' : '') });
   });
-  h += '</div><div class="sb-tip">Tap a block to add it to ' + dayName + ', or drag it into any day. Drag up and down to change the order.' +
-    (items.some(function (i) { return i.config.repeat; }) ? ' 🔁 Breaks can be used as many times as you like.' : '') + '</div></div>';
-
+  h += '</div></div>';
   h += '<div class="sb-pills">';
   for (let d = 0; d < 5; d++) {
-    const full = sbFull(kidId, c.days[d]);
-    const mark = c.st[d] === 'submitted' ? '⏳' : c.st[d] === 'approved' && full ? '✅' : c.st[d] === 'returned' ? '↩' : full ? '✓' :
-      sbPlaced(kidId, c.days[d]) + '/' + sbRequired(kidId).length;
-    h += '<button data-act="sel" data-day="' + d + '" class="' + (d === sd ? 'active' : '') + (full ? ' full' : '') + '">' + SB_DAYS[d] + '<span>' + mark + '</span></button>';
+    const n = sbClean(kidId, c.days[d]).length;
+    const mark = c.st[d] === 'submitted' ? '⏳' : c.st[d] === 'approved' && n ? '✅' : c.st[d] === 'returned' ? '↩' : n ? n + (n > 1 ? ' blocks' : ' block') : '–';
+    h += '<button data-act="sel" data-day="' + d + '" class="' + (d === sd ? 'active' : '') + (n ? ' full' : '') + '">' + SB_DAYS[d] + '<span>' + mark + '</span></button>';
   }
-  h += '</div><div class="sb-grid" id="sbGrid">';
-  for (let d = 0; d < 5; d++) h += sbDayHtml(kidId, d, c, 'kid');
+  h += '</div></div>';
+  h += '<div class="sb-tip">' + (touch ? '👆 Tap a block to add it to ' + dayName + '. To move a block, hold your finger on it for a moment, then drag it to the time you want.'
+      : 'Drag a block onto the calendar at the time you want, or tap it to add it to ' + dayName + '.') +
+    ' You do not have to use every block.' +
+    (items.some(function (i) { return i.config.repeat; }) ? ' 🔁 Breaks can be used as many times as you like.' : '') + '</div>';
+
+  const rg = SB.range = sbRange(kidId, c);
+  h += '<div class="sb-grid" id="sbGrid"><div class="sb-gutter"><div class="sb-hours" style="height:' + ((rg.hi - rg.lo) * SB_PPM) + 'px">';
+  for (let t = rg.lo; t <= rg.hi; t += 60) h += '<span style="top:' + ((t - rg.lo) * SB_PPM) + 'px">' + sbHourLabel(t) + '</span>';
+  h += '</div></div>';
+  for (let d = 0; d < 5; d++) h += sbCalDayHtml(kidId, d, c, rg);
   h += '</div>';
 
-  const can = sbSendable(kidId, c), st = c.st[sd], full = sbFull(kidId, c.days[sd]);
-  const dayDone = st === 'submitted' || (st === 'approved' && full);
+  const can = sbSendable(kidId, c), st = c.st[sd], has = sel.length > 0;
+  const dayDone = st === 'submitted' || (st === 'approved' && has);
   h += '<div class="sb-actions">' +
+    '<button class="btn-secondary" data-act="squish">🧲 Close the gaps in ' + dayName + '</button>' +
     '<button class="btn-secondary" data-act="same">📋 Make every day like ' + dayName + '</button>' +
     '<button class="btn-secondary" data-act="clearday">Clear ' + dayName + '</button>' +
     '<button class="btn-secondary" data-act="clearall">Start over</button>' +
@@ -420,9 +504,10 @@ function renderKidSched() {
     '<button class="btn-primary sb-send" data-act="submit"' + (dayDone ? ' disabled' : '') + '>' +
       (st === 'submitted' ? '⏳ ' + dayName + ' sent' : dayDone ? '✅ ' + dayName + ' approved' : '🚀 Send ' + dayName) + '</button>' +
     '<button class="btn-primary sb-send" data-act="submitall"' + (can.length ? '' : ' disabled') + '>' +
-      (can.length === 5 ? '🚀 Send whole week' : can.length ? '🚀 Send all finished days (' + can.length + ')' : '🚀 Send all finished days') + '</button>' +
+      (can.length === 5 ? '🚀 Send whole week' : can.length ? '🚀 Send all ready days (' + can.length + ')' : '🚀 Send all ready days') + '</button>' +
     '</span></div><div class="sb-err" id="sbErr"></div>';
   el.innerHTML = h;
+  if (trayX) document.getElementById('sbTray').scrollLeft = trayX;
 }
 
 // Apply a change to the kid's plan, redraw, and autosave. Only the days that changed go back to draft.
@@ -440,14 +525,13 @@ function sbEdit(fn) {
 function sbShowErr(txt) { const el = document.getElementById('sbErr'); if (el) el.textContent = txt; }
 async function sbSubmit(all) {
   const kidId = state.currentKidId, c = sbWeek(kidId).config;
-  const need = sbRequired(kidId).length;
   let list;
   if (all) {
     list = sbSendable(kidId, c);
-    if (!list.length) { sbShowErr('No finished days to send yet. A day needs all ' + need + ' blocks.'); return; }
+    if (!list.length) { sbShowErr('Nothing new to send yet. Put at least one block in a day first.'); return; }
   } else {
-    const d = SB.selDay, left = need - sbPlaced(kidId, c.days[d]);
-    if (left > 0) { sbShowErr(SB_DAYS_LONG[d] + ' still needs ' + left + ' more block' + (left > 1 ? 's' : '') + '.'); return; }
+    const d = SB.selDay;
+    if (!sbHas(kidId, c.days[d])) { sbShowErr('Put at least one block in ' + SB_DAYS_LONG[d] + ' first.'); return; }
     list = [d];
   }
   list.forEach(function (d) { c.st[d] = 'submitted'; sbMark(kidId, d); });
@@ -473,6 +557,25 @@ function sbConfetti() {
   setTimeout(function () { box.remove(); }, 2200);
 }
 
+// A small yes / no question in the page. Resolves true for yes.
+function sbAsk(title, text, yes, no) {
+  return new Promise(function (resolve) {
+    const box = document.createElement('div');
+    box.className = 'sb-modal';
+    box.innerHTML = '<div class="sb-modal-card" role="dialog" aria-modal="true"><div class="sb-modal-title">' + escapeHtml(title) + '</div>' +
+      '<div class="sb-modal-text">' + escapeHtml(text) + '</div>' +
+      '<button class="btn-primary" data-a="1">' + escapeHtml(yes) + '</button>' +
+      '<button class="btn-secondary" data-a="0">' + escapeHtml(no) + '</button></div>';
+    box.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-a]');
+      if (!b && e.target !== box) return;
+      box.remove();
+      resolve(!!b && b.dataset.a === '1');
+    });
+    document.body.appendChild(box);
+  });
+}
+
 function sbBindKid() {
   if (SB.bound) return;
   SB.bound = true;
@@ -482,112 +585,227 @@ function sbBindKid() {
     if (!b || b.disabled) return;
     const a = b.dataset.act, kidId = state.currentKidId;
     if (a === 'sel') { SB.selDay = +b.dataset.day; renderKidSched(); }
-    else if (a === 'rm') sbEdit(function (c) { const d = +b.dataset.day, l = sbClean(kidId, c.days[d]); l.splice(+b.dataset.idx, 1); c.days[d] = l; });
-    else if (a === 'same') sbEdit(function (c) { const src = sbClean(kidId, c.days[SB.selDay]); for (let d = 0; d < 5; d++) c.days[d] = src.slice(); });
+    else if (a === 'rm') sbEdit(function (c) { const d = +b.dataset.day, l = sbLayout(kidId, c.days[d], c.start); l.splice(+b.dataset.idx, 1); c.days[d] = sbPack(l); });
+    else if (a === 'squish') sbEdit(function (c) {       // slide every block up against the one before it
+      const l = sbLayout(kidId, c.days[SB.selDay], c.start);
+      let t = l.length ? l[0].start : 0;
+      l.forEach(function (x) { const m = x.end - x.start; x.start = t; t += m; });
+      c.days[SB.selDay] = sbPack(l);
+    });
+    else if (a === 'same') sbEdit(function (c) { const src = sbPack(sbLayout(kidId, c.days[SB.selDay], c.start)); for (let d = 0; d < 5; d++) c.days[d] = src.slice(); });
     else if (a === 'clearday') sbEdit(function (c) { c.days[SB.selDay] = []; });
     else if (a === 'clearall') { if (confirm('Clear all five days and start over?')) sbEdit(function (c) { for (let d = 0; d < 5; d++) c.days[d] = []; }); }
     else if (a === 'submit') sbSubmit(false);
     else if (a === 'submitall') sbSubmit(true);
   });
 
-  // Drag and drop with pointer events (works with mouse, touch and pen).
+  // Drag and drop with pointer events.
+  // Mouse / pen: drag straight away. Touch: a plain swipe scrolls the page like normal — to pick a
+  // block up, hold a finger on it for a moment (SB_HOLD ms) and then drag.
   root.addEventListener('pointerdown', function (e) {
-    if (e.button > 0 || e.target.closest('button')) return;
+    if (e.button > 0 || e.target.closest('button') || SB.drag) return;
     const chip = e.target.closest('.sb-chip');
     if (!chip) return;
     const inDay = chip.hasAttribute('data-day');
-    SB.drag = { chip: chip, itemId: chip.dataset.item, fromDay: inDay ? +chip.dataset.day : null, fromIdx: inDay ? +chip.dataset.idx : null,
-      x0: e.clientX, y0: e.clientY, pid: e.pointerId, moved: false, ghost: null, target: null };
+    const g = SB.drag = { chip: chip, itemId: chip.dataset.item, fromDay: inDay ? +chip.dataset.day : null, fromIdx: inDay ? +chip.dataset.idx : null,
+      x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType === 'touch',
+      active: false, ghost: null, target: null, timer: null, raf: 0 };
+    if (g.touch) {
+      chip.classList.add('sb-holding');
+      g.timer = setTimeout(function () {
+        if (SB.drag !== g) return;
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) { /* not allowed */ } }
+        sbDragStart(g);
+      }, SB_HOLD);
+    }
   });
+  root.addEventListener('contextmenu', function (e) { if (e.target.closest('.sb-chip')) e.preventDefault(); });
   document.addEventListener('pointermove', sbDragMove, { passive: false });
   document.addEventListener('pointerup', sbDragEnd);
-  document.addEventListener('pointercancel', function () { sbDragCleanup(); renderKidSched(); });
+  document.addEventListener('pointercancel', function (e) {
+    const g = SB.drag;
+    if (!g || e.pointerId !== g.pid) return;
+    sbDragCleanup();
+    if (g.active) renderKidSched();
+  });
+  // Once a block is picked up, the finger moves the block instead of the page.
+  document.addEventListener('touchmove', function (e) { if (SB.drag && SB.drag.active && e.cancelable) e.preventDefault(); }, { passive: false });
 }
 function sbDragMarkers() {
   document.querySelectorAll('.sb-day.over').forEach(function (x) { x.classList.remove('over'); });
-  document.querySelectorAll('.sb-ins').forEach(function (x) { x.remove(); });
+  document.querySelectorAll('.sb-drop').forEach(function (x) { x.remove(); });
   const tray = document.getElementById('sbTray'); if (tray) tray.classList.remove('over');
+}
+function sbDragStart(g) {               // lift the block: a copy follows the pointer
+  g.active = true;
+  const r = g.chip.getBoundingClientRect();
+  g.ox = g.x0 - r.left; g.oy = g.y0 - r.top;
+  g.ghost = g.chip.cloneNode(true);
+  g.ghost.classList.remove('sb-holding');
+  g.ghost.classList.add('sb-ghost');
+  g.ghost.style.width = r.width + 'px';
+  g.ghost.style.height = r.height + 'px';
+  g.ghost.style.right = 'auto';
+  document.body.appendChild(g.ghost);
+  g.chip.classList.remove('sb-holding');
+  g.chip.classList.add('sb-lifting');
+  sbDragUpdate();
+  g.raf = requestAnimationFrame(sbDragTick);
 }
 function sbDragMove(e) {
   const g = SB.drag;
   if (!g || e.pointerId !== g.pid) return;
-  if (!g.moved) {
-    if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 8) return;
-    g.moved = true;
-    const r = g.chip.getBoundingClientRect();
-    g.ox = g.x0 - r.left; g.oy = g.y0 - r.top;
-    g.ghost = g.chip.cloneNode(true);
-    g.ghost.classList.add('sb-ghost');
-    g.ghost.style.width = r.width + 'px';
-    document.body.appendChild(g.ghost);
-    g.chip.classList.add('sb-lifting');
+  g.x = e.clientX; g.y = e.clientY;
+  if (!g.active) {
+    const far = Math.hypot(g.x - g.x0, g.y - g.y0);
+    if (g.touch) { if (far > 10) sbDragCleanup(); return; }     // a swipe: let the page scroll
+    if (far < 8) return;
+    sbDragStart(g);
   }
   e.preventDefault();
-  g.ghost.style.left = (e.clientX - g.ox) + 'px';
-  g.ghost.style.top = (e.clientY - g.oy) + 'px';
-  if (e.clientY > window.innerHeight - 56) window.scrollBy(0, 14);
-  else if (e.clientY < 56) window.scrollBy(0, -14);
-
+  sbDragUpdate();
+}
+// The element that scrolls the page (in this app it is <body>, not the window).
+function sbScroller() {
+  const b = document.body;
+  if (b.scrollHeight > b.clientHeight + 1 && getComputedStyle(b).overflowY !== 'visible') return b;
+  return document.scrollingElement || document.documentElement;
+}
+// While a block is held near the top or bottom edge, keep scrolling so it can reach any time.
+function sbDragTick() {
+  const g = SB.drag;
+  if (!g || !g.active) return;
+  let dy = 0;
+  if (g.y > window.innerHeight - 70) dy = 12;
+  else {
+    const top = document.querySelector('.sb-top'), tb = top ? top.getBoundingClientRect() : null;
+    const edge = tb && tb.top <= 1 ? tb.bottom : 0;             // the block tray is stuck to the top
+    if (g.y > edge && g.y < edge + 60) dy = -12;
+  }
+  if (dy) {
+    const sc = sbScroller(), before = sc.scrollTop;
+    sc.scrollTop = before + dy;
+    if (sc.scrollTop !== before) sbDragUpdate();
+  }
+  g.raf = requestAnimationFrame(sbDragTick);
+}
+// Everything else in that day, without the block being dragged (and without an older copy of it).
+function sbOthers(kidId, c, day, g) {
+  const it = sbItem(g.itemId), rep = !!(it && it.config.repeat);
+  let l = sbLayout(kidId, c.days[day], c.start);
+  if (g.fromDay === day) l.splice(g.fromIdx, 1);
+  else if (!rep) l = l.filter(function (b) { return b.item.id !== g.itemId; });
+  return l;
+}
+// Where would the block land if dropped at `raw` minutes? Returns { t, m, bump, free, bad }.
+// bump > 0: it runs into the next block by that many minutes, so later blocks would have to move.
+function sbResolve(kidId, c, day, g, raw) {
+  const m = sbMins(g.itemId), others = sbOthers(kidId, c, day, g);
+  let t = Math.round(raw / SB_SNAP) * SB_SNAP;
+  t = Math.max(timeToMin(c.start), Math.min(t, 1440 - m));
+  const hit = others.find(function (b) { return b.start <= t && t < b.end; });
+  if (hit) t = t < (hit.start + hit.end) / 2 ? hit.start : hit.end;   // on top of a block: go just before or just after it
+  const next = others.find(function (b) { return b.start >= t; });
+  const free = next ? next.start - t : m;
+  const bump = Math.max(0, m - free);
+  const last = others.length ? others[others.length - 1].end : 0;
+  return { t: t, m: m, bump: bump, free: Math.min(free, m), bad: t + m > 1440 || (bump > 0 && last + bump > 1440) };
+}
+function sbDragUpdate() {
+  const g = SB.drag;
+  if (!g || !g.active) return;
+  g.ghost.style.left = (g.x - g.ox) + 'px';
+  g.ghost.style.top = (g.y - g.oy) + 'px';
   sbDragMarkers();
   g.target = null;
-  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const under = document.elementFromPoint(g.x, g.y);
   if (!under) return;
   const day = under.closest('#sbGrid .sb-day');
-  if (day) {
+  if (day && SB.range) {
+    const kidId = state.currentKidId, c = sbWeek(kidId).config, d = +day.dataset.day;
+    const cal = day.querySelector('.sb-cal'), r = cal.getBoundingClientRect();
+    const res = sbResolve(kidId, c, d, g, SB.range.lo + (g.y - g.oy - r.top) / SB_PPM);
     day.classList.add('over');
-    const blocks = day.querySelector('.sb-blocks');
-    const chips = Array.prototype.filter.call(blocks.querySelectorAll('.sb-chip'), function (c) { return c !== g.chip; });
-    let before = null;
-    for (let i = 0; i < chips.length; i++) {
-      const cr = chips[i].getBoundingClientRect();
-      if (e.clientY < cr.top + cr.height / 2) { before = chips[i]; break; }
-    }
-    const ins = document.createElement('div'); ins.className = 'sb-ins';
-    blocks.insertBefore(ins, before);
-    g.target = { day: +day.dataset.day, before: before ? +before.dataset.idx : null };
-  } else if (under.closest('#sbTray') && g.fromDay !== null) {
+    const box = document.createElement('div');
+    box.className = 'sb-drop' + (res.bad ? ' bad' : res.bump ? ' bump' : '');
+    box.style.top = ((res.t - SB.range.lo) * SB_PPM) + 'px';
+    box.style.height = Math.max(res.m * SB_PPM - 2, 16) + 'px';
+    box.textContent = sbFmt(res.t) + (res.bad ? ' · no room' : res.bump ? ' · bumps later blocks ' + res.bump + ' min' : '');
+    cal.appendChild(box);
+    g.target = { day: d, res: res };
+  } else if (under.closest('.sb-top') && g.fromDay !== null) {
     document.getElementById('sbTray').classList.add('over');
     g.target = { tray: true };
   }
 }
 function sbDragCleanup() {
   const g = SB.drag;
-  if (g && g.ghost) g.ghost.remove();
-  if (g && g.chip) g.chip.classList.remove('sb-lifting');
+  if (!g) return;
+  clearTimeout(g.timer);
+  cancelAnimationFrame(g.raf);
+  if (g.ghost) g.ghost.remove();
+  g.chip.classList.remove('sb-lifting', 'sb-holding');
   sbDragMarkers();
   SB.drag = null;
+}
+// Put the dragged block into `day` at minute `t`, moving later blocks down by `bump` minutes first.
+function sbPlace(kidId, g, day, t, bump) {
+  sbEdit(function (c) {
+    if (!sbItem(g.itemId)) return;
+    const others = sbOthers(kidId, c, day, g);
+    if (g.fromDay !== null && g.fromDay !== day) {        // dragged from another day: it moves
+      const src = sbLayout(kidId, c.days[g.fromDay], c.start);
+      src.splice(g.fromIdx, 1);
+      c.days[g.fromDay] = sbPack(src);
+    }
+    if (bump) others.forEach(function (b) { if (b.start >= t) b.start += bump; });
+    c.days[day] = sbPack(sbLayout(kidId, sbPack(others).concat([g.itemId + '@' + t]), c.start));
+  });
+}
+// A tap on a tray block: put it in the first free spot of the selected day that is long enough.
+function sbTapAdd(kidId, itemId) {
+  const it = sbItem(itemId), c = sbWeek(kidId).config, d = SB.selDay;
+  if (!it) return;
+  const l = sbLayout(kidId, c.days[d], c.start), m = sbMins(itemId);
+  if (!it.config.repeat && l.some(function (b) { return b.item.id === itemId; })) { toast('Already in ' + SB_DAYS_LONG[d]); return; }
+  let t = timeToMin(c.start);
+  for (let i = 0; i < l.length; i++) {
+    if (l[i].start - t >= m) break;
+    t = Math.max(t, l[i].end);
+  }
+  if (t + m > 1440) { toast('No room left in ' + SB_DAYS_LONG[d], 'error'); return; }
+  sbEdit(function (cfg) { cfg.days[d] = sbPack(sbLayout(kidId, sbPack(l).concat([itemId + '@' + t]), cfg.start)); });
+  toast(it.label + ' added at ' + sbFmt(t));
 }
 function sbDragEnd(e) {
   const g = SB.drag;
   if (!g || e.pointerId !== g.pid) return;
-  const kidId = state.currentKidId;
-  const it = sbItem(g.itemId), rep = !!(it && it.config.repeat);
+  const kidId = state.currentKidId, t = g.target;
   sbDragCleanup();
-  if (!g.moved) {                       // a tap: add a tray block to the selected day
-    if (g.fromDay !== null) return;
-    if (!rep && sbClean(kidId, sbWeek(kidId).config.days[SB.selDay]).indexOf(g.itemId) >= 0) {
-      toast('Already in ' + SB_DAYS_LONG[SB.selDay]);
-      return;
-    }
-    sbEdit(function (c) { c.days[SB.selDay] = sbClean(kidId, c.days[SB.selDay]).concat([g.itemId]); });
+  if (!g.active) {                      // a tap: add a tray block to the selected day
+    if (g.fromDay === null) sbTapAdd(kidId, g.itemId);
     return;
   }
-  const t = g.target;
-  if (!t) { renderKidSched(); return; }
+  if (!t) return;
   if (t.tray) {                         // dragged back to the tray: take it out of that day
-    sbEdit(function (c) { const l = sbClean(kidId, c.days[g.fromDay]); l.splice(g.fromIdx, 1); c.days[g.fromDay] = l; });
+    sbEdit(function (c) { const l = sbLayout(kidId, c.days[g.fromDay], c.start); l.splice(g.fromIdx, 1); c.days[g.fromDay] = sbPack(l); });
     return;
   }
+  const res = t.res, it = sbItem(g.itemId);
+  if (res.bad) { toast('There is no room for it that late in the day', 'error'); return; }
   SB.selDay = t.day;
-  sbEdit(function (c) {                 // drop into a day (a block from another day is copied)
-    const list = sbClean(kidId, c.days[t.day]);
-    let at = t.before == null ? list.length : t.before;
-    let gone = -1;
-    if (g.fromDay === t.day) gone = g.fromIdx;            // same day: it moves
-    else if (!rep) gone = list.indexOf(g.itemId);         // a normal block is only in a day once
-    if (gone >= 0) { list.splice(gone, 1); if (gone < at) at--; }
-    list.splice(at, 0, g.itemId);
-    c.days[t.day] = list;
+  if (!res.bump) { sbPlace(kidId, g, t.day, res.t, 0); return; }
+  renderKidSched();
+  const name = it ? it.label : 'This block';
+  sbAsk('Not enough room',
+    name + ' is ' + sbDur(res.m) + ', but ' + (res.free > 0 ? 'only ' + sbDur(res.free) + ' are free at ' + sbFmt(res.t) : 'there is no free time at ' + sbFmt(res.t)) +
+      '. Bump everything after it ' + sbDur(res.bump) + ' later to make room?',
+    'Yes, bump them ' + res.bump + ' min', 'No, put it back'
+  ).then(function (yes) {
+    if (!yes || state.currentKidId !== kidId) return;
+    const now = sbResolve(kidId, sbWeek(kidId).config, t.day, g, res.t);   // the day may have changed while asking
+    if (now.bad) { toast('There is no room for it that late in the day', 'error'); return; }
+    sbPlace(kidId, g, t.day, now.t, now.bump);
   });
 }
 
@@ -622,13 +840,13 @@ function renderAdminSched() {
       if (c.st[d] === 'submitted') waiting++;
       if (c.st[d] === 'returned') back++;
       if (sbLive(c, d)) live++;
-      if (sbFull(k.id, c.days[d])) built++;
+      if (sbHas(k.id, c.days[d])) built++;
     }
     let pill = '';
     if (waiting) pill += '<span class="pill ontrack">' + waiting + ' day' + (waiting > 1 ? 's' : '') + ' waiting for you</span> ';
     if (live) pill += '<span class="pill ahead">' + live + '/5 approved</span> ';
     if (back) pill += '<span class="pill behind">' + back + ' sent back</span> ';
-    if (!pill) pill = '<span class="pill sb-muted">' + (sbRequired(k.id).length ? 'Building · ' + built + '/5 days ready' : 'No blocks yet') + '</span>';
+    if (!pill) pill = '<span class="pill sb-muted">' + (sbItemsForKid(k.id).length ? 'Building · ' + built + '/5 days started' : 'No blocks yet') + '</span>';
     const open = waiting > 0 || SB.open[k.id];
     let body = '<div class="sb-approve">';
     if (waiting > 1) body += '<button class="btn-primary" data-act="approve">✓ Approve all ' + waiting + ' days</button>';
@@ -637,7 +855,7 @@ function renderAdminSched() {
     body += '</div>';
     if (open) {
       body += '<div class="sb-grid ro">';
-      for (let d = 0; d < 5; d++) body += sbDayHtml(k.id, d, c, 'parent');
+      for (let d = 0; d < 5; d++) body += sbDayHtml(k.id, d, c);
       body += '</div>';
     }
     h += '<div class="sb-kidcard" data-kid="' + k.id + '"><div class="sb-kidcard-head">' +
@@ -647,7 +865,7 @@ function renderAdminSched() {
   h += '</div>';
 
   h += '<div class="card"><h3>Blocks the kids schedule</h3>' +
-    '<p class="empty" style="text-align:left;padding:0 0 10px;">You set the blocks and how long each one takes. Kids only choose the order. Turn on 🔁 for breaks: kids can use those as many times a day as they like, or not at all. Changes apply right away.</p>';
+    '<p class="empty" style="text-align:left;padding:0 0 10px;">You set the blocks and how long each one takes. Kids drag them onto a calendar at the times they want, and they do not have to use every block — you see exactly what they picked before you approve. Turn on 🔁 for breaks: kids can use those as many times a day as they like. Changes apply right away.</p>';
   if (!SB.items.length) {
     h += '<div class="empty">No blocks yet.</div>' +
       (state.tasks.length ? '<button class="btn-secondary" style="width:100%;margin-bottom:12px;" data-act="seed">Start with the ' + state.tasks.length + ' blocks from the daily schedule</button>' : '');
@@ -782,7 +1000,18 @@ async function sbAdminChange(e) {
   if (kc && f === 'start') {
     const v = e.target.value;
     if (!/^\d{2}:\d{2}$/.test(v)) return;
-    await sbPatchWeek(kc.dataset.kid, function (cfg) { cfg.start = v; });
+    // Moving the start time moves every block by the same amount.
+    await sbPatchWeek(kc.dataset.kid, function (cfg) {
+      const by = timeToMin(v) - timeToMin(cfg.start);
+      const shift = function (list) {
+        return list.map(function (x) { const e = sbE(x); return e.id + '@' + Math.max(0, Math.min(1435, e.t + by)); });
+      };
+      for (let d = 0; d < 5; d++) {
+        cfg.days[d] = shift(cfg.days[d]);
+        if (cfg.approved) cfg.approved.days[d] = shift(cfg.approved.days[d]);
+      }
+      cfg.start = v;
+    });
     sbAfterAdminChange();
     return;
   }
