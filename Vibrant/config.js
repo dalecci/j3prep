@@ -1,0 +1,3 @@
+// Public connection settings. The key below is the publishable (anon) key: it grants nothing by itself,
+// row level security on the vibrant_* tables decides what a signed-in person can read.
+window.VIBRANT_CONFIG = { SUPABASE_URL: "https://ikypiznimyzidmyzzoys.supabase.co", SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlreXBpem5pbXl6aWRteXp6b3lzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc3MzUzODIsImV4cCI6MjA5MzMxMTM4Mn0.Ee0FWPHjLBSOIFXWmdPSjG8oT3QmKyKG14BF8oPGgjk" };
