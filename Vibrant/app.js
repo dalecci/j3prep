@@ -1,0 +1,349 @@
+/* Vibrant Command Center. No clinic data lives in this file: everything is read from
+   Supabase after sign-in, and row level security decides who may see it. */
+(function () {
+  'use strict';
+  const CFG = window.VIBRANT_CONFIG || {};
+  const PREVIEW = window.VIBRANT_PREVIEW || null; // local preview only; never present on the live site
+  const sb = !PREVIEW && window.supabase && CFG.SUPABASE_URL
+    ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
+
+  const S = { user: null, me: null, snapshot: null, followups: [], playbook: [], chat: [], members: [], requests: [],
+              year: null, asking: false, requested: false, gateMsg: '' };
+  const $ = (id) => document.getElementById(id);
+  const view = $('view');
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = (v) => (v < 0 ? '-' : '') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US');
+  const pct = (v) => (Math.round(v * 10) / 10).toFixed(1) + '%';
+  const when = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+  function toast(msg, isErr) {
+    document.querySelectorAll('.toast').forEach((t) => t.remove());
+    const t = document.createElement('div');
+    t.className = 'toast' + (isErr ? ' err' : ''); t.setAttribute('role', 'status'); t.textContent = msg;
+    document.body.appendChild(t); setTimeout(() => t.remove(), isErr ? 6000 : 2600);
+  }
+  // Every write goes through here so a failed save is always shown, never swallowed.
+  async function run(promise, okMsg) {
+    try {
+      const { data, error } = await promise;
+      if (error) throw error;
+      if (okMsg) toast(okMsg);
+      return data ?? true;
+    } catch (e) { console.error(e); toast('That did not save: ' + (e.message || e), true); return null; }
+  }
+
+  /* ---------- data ---------- */
+  async function loadAll() {
+    if (PREVIEW) { Object.assign(S, JSON.parse(JSON.stringify(PREVIEW))); return true; }
+    const mine = await sb.from('vibrant_members').select('user_id,email,name,role').eq('user_id', S.user.id).maybeSingle();
+    S.me = mine.data || null;
+    if (!S.me) {
+      const req = await sb.from('vibrant_requests').select('user_id').eq('user_id', S.user.id).maybeSingle();
+      S.requested = !!req.data; return false;
+    }
+    const [snap, fu, pb, chat, members, reqs] = await Promise.all([
+      sb.from('vibrant_snapshot').select('data,updated_at').eq('id', 'current').maybeSingle(),
+      sb.from('vibrant_followups').select('*').order('created_at', { ascending: false }),
+      sb.from('vibrant_playbook').select('*').order('created_at'),
+      sb.from('vibrant_chat').select('*').order('created_at').limit(200),
+      sb.from('vibrant_members').select('user_id,email,name,role').order('created_at'),
+      sb.from('vibrant_requests').select('user_id,email,name,created_at').order('created_at'),
+    ]);
+    const failed = [snap, fu, pb, chat, members].find((r) => r.error);
+    if (failed) toast('Could not load everything: ' + failed.error.message, true);
+    S.snapshot = snap.data ? snap.data.data : null;
+    S.followups = fu.data || []; S.playbook = pb.data || []; S.chat = chat.data || [];
+    S.members = members.data || []; S.requests = (reqs.data || []).filter((r) => r.user_id !== S.user.id);
+    return true;
+  }
+  const myName = () => (S.me && (S.me.name || S.me.email)) || 'Me';
+
+  /* ---------- numbers ---------- */
+  function calc(p, y) {
+    const d = p.y[y]; if (!d) return null;
+    const pay = d.wages + d.taxes, net = d.collected - pay - (d.laundry || 0);
+    return { ...d, pay, net, share: d.collected ? (pay / d.collected) * 100 : 0 };
+  }
+  function status(p, c) {
+    if (!p.target) return { cls: 'info', text: 'Owner' };
+    if (c.share <= p.target[1]) return { cls: 'good', text: 'In range' };
+    if (c.share <= p.target[1] + 15) return { cls: 'warn', text: 'Above range' };
+    return { cls: 'bad', text: 'Far above range' };
+  }
+  function totals(y) {
+    let collected = 0, net = 0, pay = 0;
+    S.snapshot.providers.forEach((p) => { const c = calc(p, y); if (c) { collected += c.collected; net += c.net; pay += c.pay; } });
+    return { collected, net, pay };
+  }
+  const prevYear = (y) => { const i = S.snapshot.years.indexOf(y); return i > 0 ? S.snapshot.years[i - 1] : null; };
+  function delta(now, before, lowerIsBetter) {
+    if (before == null || !before) return '<span class="delta flat">no earlier year</span>';
+    if (before < 0) return `<span class="delta ${now > before ? 'up' : 'down'} num">${now > before ? 'up' : 'down'} from ${money(before)} in ${prevYear(S.year)}</span>`;
+    const ch = ((now - before) / Math.abs(before)) * 100, good = lowerIsBetter ? ch < 0 : ch > 0;
+    return `<span class="delta ${Math.abs(ch) < 1 ? 'flat' : good ? 'up' : 'down'} num">${ch > 0 ? '+' : ''}${Math.round(ch)}% vs ${prevYear(S.year)}</span>`;
+  }
+  const ytd = (y) => (String(y) === S.snapshot.asOf.slice(0, 4) ? ` (to ${when(S.snapshot.asOf + 'T12:00:00')})` : '');
+  const flagBtn = (subject, detail) =>
+    `<button class="flag" type="button" data-flag="${esc(subject)}" data-detail="${esc(detail)}" aria-label="Send ${esc(subject)} to someone">Send</button>`;
+
+  function insights(y) {
+    const out = [], py = prevYear(y);
+    S.snapshot.providers.forEach((p) => {
+      const c = calc(p, y); if (!c) return;
+      const b = py ? calc(p, py) : null, st = status(p, c);
+      if (p.target && st.cls !== 'good')
+        out.push({ cls: st.cls, text: `${p.name} keeps ${pct(c.share)} of what they collect in pay and payroll taxes. The range for ${p.role.toLowerCase()} is ${p.target[0]}–${p.target[1]}%.`, sub: `${p.name}: pay share ${y}` });
+      if (b && b.net > 5000 && c.net < b.net * 0.75)
+        out.push({ cls: 'warn', text: `${p.name}'s net fell from ${money(b.net)} in ${py} to ${money(c.net)} in ${y}${ytd(y)}. Collected went from ${money(b.collected)} to ${money(c.collected)}.`, sub: `${p.name}: net drop ${y}` });
+      if (c.balance > 5000)
+        out.push({ cls: 'warn', text: `${p.name} has ${money(c.balance)} of ${y} invoices still unpaid.`, sub: `${p.name}: unpaid invoices ${y}` });
+      if (p.target && st.cls === 'good')
+        out.push({ cls: 'good', text: `${p.name} is in range at ${pct(c.share)} and left the clinic ${money(c.net)}.`, sub: `${p.name}: in range ${y}` });
+      else if (b && c.net > b.net * 1.5 && c.net - b.net > 5000)
+        out.push({ cls: 'good', text: `${p.name}'s net grew from ${money(b.net)} to ${money(c.net)}.`, sub: `${p.name}: net growth ${y}` });
+    });
+    const order = { bad: 0, warn: 1, good: 2 };
+    return out.sort((a, b) => order[a.cls] - order[b.cls]);
+  }
+
+  /* ---------- views ---------- */
+  function vPulse() {
+    const y = S.year, py = prevYear(y), t = totals(y), tp = py ? totals(py) : null;
+    const cl = S.snapshot.clinic[y] || {}, clp = py ? S.snapshot.clinic[py] || {} : {};
+    const tile = (label, val, d, detail) => `<div class="card"><div class="label"><span>${label}</span>${flagBtn(label + ' ' + y, detail)}</div><div class="big num">${money(val)}</div>${d}</div>`;
+    const ins = insights(y), max = Math.max(...S.snapshot.providers.map((p) => { const c = calc(p, y); return c ? Math.abs(c.net) : 0; }), 1);
+    const rows = S.snapshot.providers.map((p) => ({ p, c: calc(p, y) })).filter((r) => r.c).sort((a, b) => b.c.net - a.c.net);
+    return `
+    <div class="grid">
+      ${tile('Collected by these providers', t.collected, delta(t.collected, tp && tp.collected), `${money(t.collected)} collected in ${y}${ytd(y)} by the tracked providers.`)}
+      ${tile('Left after provider pay', t.net, delta(t.net, tp && tp.net), `${money(t.net)} left after wages, payroll taxes and laundry in ${y}${ytd(y)}.`)}
+      ${tile('Clinic sales (QuickBooks)', cl.sales || 0, delta(cl.sales, clp.sales), `Clinic sales ${money(cl.sales || 0)} in ${y}${ytd(y)}.`)}
+      ${tile('Clinic net income (QuickBooks)', cl.netIncome || 0, delta(cl.netIncome, clp.netIncome), `Clinic net income ${money(cl.netIncome || 0)} in ${y}${ytd(y)}.`)}
+    </div>
+    <section class="card"><div class="row"><h2>What needs attention</h2><span class="note">${y}${ytd(y)}</span></div>
+      ${ins.length ? ins.map((i) => `<div class="item"><span class="stripe ${i.cls}"></span><div class="body">${esc(i.text)}</div>${flagBtn(i.sub, i.text)}</div>`).join('') : '<p class="muted">Nothing flagged for this year.</p>'}
+    </section>
+    <section class="card"><div class="row"><h2>Net profit by provider</h2>${flagBtn('Net profit by provider ' + y, rows.map((r) => `${r.p.name}: ${money(r.c.net)}`).join('\n'))}</div>
+      <div class="bars">${rows.map((r) => `<div class="bar"><span class="name">${esc(r.p.name)}</span><span class="track"><span class="fill${r.c.net < 0 ? ' neg' : ''}" style="width:${Math.max(1, (Math.abs(r.c.net) / max) * 100)}%"></span></span><span class="num">${money(r.c.net)}</span></div>`).join('')}</div>
+      <p class="note">Collected minus wages, payroll taxes and laundry. Before rent, front desk, supplies and owner draws.</p>
+    </section>
+    <p class="note">${esc(S.snapshot.sources || '')}</p>`;
+  }
+
+  function vProviders() {
+    const y = S.year, years = S.snapshot.years;
+    const rows = S.snapshot.providers.map((p) => ({ p, c: calc(p, y) })).filter((r) => r.c).sort((a, b) => b.c.share - a.c.share);
+    const cards = rows.map(({ p, c }) => {
+      const st = status(p, c), hist = years.map((yy) => ({ yy, c: calc(p, yy) }));
+      const maxNet = Math.max(...hist.map((h) => (h.c ? Math.abs(h.c.net) : 0)), 1);
+      const detail = `${p.name}, ${y}${ytd(y)}\nCollected ${money(c.collected)}\nWages + payroll taxes ${money(c.pay)} (${pct(c.share)} of collected)${c.laundry ? `\nLaundry ${money(c.laundry)}` : ''}\nLeft for clinic ${money(c.net)}`;
+      return `<article class="card">
+        <div class="label"><span><h3>${esc(p.name)}</h3>${esc(p.role)}</span>${flagBtn(p.name + ' ' + y, detail)}</div>
+        <div class="row"><span class="big num">${pct(c.share)}</span><span class="pill ${st.cls}">${st.text}</span></div>
+        <div class="bar" style="grid-template-columns:1fr"><span class="track" title="Pay as a share of collected">
+          ${p.target ? `<span class="band" style="left:${p.target[0]}%;width:${p.target[1] - p.target[0]}%"></span>` : ''}
+          <span class="fill" style="width:${Math.min(100, c.share)}%;opacity:.85"></span></span></div>
+        <span class="note">Pay as a share of collected${p.target ? `. Green band is the ${p.target[0]}–${p.target[1]}% range` : ''}${c.share > 100 ? '. Bar is capped at 100%' : ''}.</span>
+        <dl class="kv num"><dt>Collected</dt><dd>${money(c.collected)}</dd><dt>Wages + payroll taxes</dt><dd>${money(c.pay)}</dd>
+          ${c.laundry ? `<dt>Laundry</dt><dd>${money(c.laundry)}</dd>` : ''}<dt>Left for clinic</dt><dd>${money(c.net)}</dd>
+          <dt>Invoices</dt><dd>${(c.invoices || 0).toLocaleString('en-US')}</dd></dl>
+        <div><span class="note">Left for clinic, ${years[0]}–${years[years.length - 1]}</span>
+          <div class="mini" role="img" aria-label="${esc(hist.map((h) => h.yy + ': ' + (h.c ? money(h.c.net) : 'not here')).join(', '))}">
+          ${hist.map((h) => `<span class="${h.yy === y ? 'now' : ''}${h.c && h.c.net < 0 ? ' neg' : ''}" style="height:${h.c ? Math.max(6, (Math.abs(h.c.net) / maxNet) * 100) : 0}%" title="${h.yy}: ${h.c ? money(h.c.net) : 'not here'}"></span>`).join('')}</div></div>
+      </article>`;
+    }).join('');
+    return `<div class="row"><h2>Providers, most expensive first</h2><span class="note">${y}${ytd(y)}</span></div><div class="grid">${cards}</div>
+      <p class="note">Ranges are general industry rules of thumb, not figures verified for this clinic.</p>`;
+  }
+
+  function fuRow(f) {
+    const done = f.status === 'done';
+    return `<div class="fu${done ? ' done' : ''}">
+      <input type="checkbox" id="fu-${esc(f.id)}" data-done="${esc(f.id)}" ${done ? 'checked' : ''} aria-label="Mark ${esc(f.subject)} ${done ? 'pending' : 'done'}">
+      <div class="body" style="flex:1;min-width:0"><strong>${esc(f.subject)}</strong> <span class="pill ${done ? 'good' : 'warn'}">${done ? 'Done' : 'Pending'}</span>
+        <div class="meta">${esc(f.assignee)} · sent ${when(f.created_at)} by ${esc(f.created_by_name || 'someone')}${done && f.done_at ? ` · checked off ${when(f.done_at)} by ${esc(f.done_by_name || 'someone')}` : ''}</div>
+        ${f.detail ? `<div class="quote">${esc(f.detail)}</div>` : ''}${f.note ? `<div style="margin-top:6px">${esc(f.note)}</div>` : ''}
+        <div class="tools"><button class="btn ghost small" type="button" data-copy="${esc(f.id)}">Copy as message</button><button class="btn ghost small" type="button" data-del-fu="${esc(f.id)}">Delete</button></div></div></div>`;
+  }
+  function vFollowups() {
+    const pend = S.followups.filter((f) => f.status !== 'done'), done = S.followups.filter((f) => f.status === 'done');
+    return `<section class="card"><div class="row"><h2>Pending</h2><span class="pill warn">${pend.length}</span></div>
+        ${pend.length ? pend.map(fuRow).join('') : '<p class="muted">Nothing pending. Tap Send on any number or chart to ask someone to look into it.</p>'}</section>
+      <section class="card"><div class="row"><h2>Done</h2><span class="pill good">${done.length}</span></div>
+        ${done.length ? done.map(fuRow).join('') : '<p class="muted">Nothing checked off yet.</p>'}</section>
+      <p class="note">The person you name sees the item here once they have a login. Nothing is emailed or texted for you: use Copy as message to send it yourself.</p>`;
+  }
+
+  const STARTERS = ['Brief me: what are the three things I should act on this month?', 'Which provider should I worry about most, and why?', 'What would it take to get everyone above range back into range?', 'What data are we missing to make better decisions?'];
+  function vAdvisor() {
+    const msgs = S.chat.map((m) => `<div class="msg ${m.role === 'user' ? 'user' : 'assistant'}"><span class="who">${m.role === 'user' ? esc(m.author || 'You') : 'Advisor'} · ${when(m.created_at)}</span>${esc(m.content)}
+      ${m.role === 'assistant' ? `<div class="tools"><button class="btn ghost small" type="button" data-pin="${esc(m.id)}">Add to playbook</button><button class="flag" type="button" data-flag="Advisor suggestion" data-detail="${esc(m.content.slice(0, 1200))}">Send</button></div>` : ''}</div>`).join('');
+    return `<section class="card"><div class="row"><h2>Playbook</h2><span class="note">What we have agreed. The advisor reads this before every answer.</span></div>
+        ${S.playbook.length ? S.playbook.map((p) => `<div class="item"><div class="body">${esc(p.body)}<div class="note">${esc(p.created_by_name || '')} · ${when(p.created_at)}</div></div><button class="flag" type="button" data-del-pb="${esc(p.id)}">Remove</button></div>`).join('') : '<p class="muted">Nothing agreed yet. Add a decision below, or pin an advisor answer.</p>'}
+        <form class="ask" id="pb-form"><label class="field" style="flex:1">Add a decision<input id="pb-input" maxlength="600" placeholder="e.g. Massage pay share target is 50% by June" autocomplete="off"></label><button class="btn ghost" type="submit">Add</button></form></section>
+      <section class="card"><h2>Advisor</h2>
+        <div class="chat" id="chat">${msgs || '<p class="muted">Ask about the numbers. The advisor sees the clinic data, the playbook and the open follow-ups.</p>'}${S.asking ? '<div class="msg assistant"><span class="who">Advisor</span>Thinking…</div>' : ''}</div>
+        <div class="chips">${STARTERS.map((s) => `<button class="chip" type="button" data-starter="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+        <form class="ask" id="ask-form"><label class="field" style="flex:1">Your question<textarea id="ask-input" maxlength="4000" placeholder="Ask anything about the business"></textarea></label><button class="btn" type="submit" ${S.asking ? 'disabled' : ''}>Ask</button></form>
+        <p class="note">Questions and the clinic numbers are sent to Claude to get an answer. Everyone with access sees this conversation.</p></section>`;
+  }
+
+  function vTeam() {
+    const owner = S.me && S.me.role === 'owner';
+    return `<section class="card"><h2>Who has access</h2><p class="note">Everyone listed here sees every number in the Command Center, including pay.</p>
+        ${S.members.map((m) => `<div class="item"><div class="body"><strong>${esc(m.name || m.email)}</strong> <span class="pill ${m.role === 'owner' ? 'info' : 'good'}">${m.role === 'owner' ? 'Owner' : 'Member'}</span><div class="note">${esc(m.email)}</div></div>${owner && m.role !== 'owner' ? `<button class="flag" type="button" data-remove="${esc(m.user_id)}">Remove</button>` : ''}</div>`).join('')}</section>
+      ${owner ? `<section class="card"><h2>Waiting for approval</h2>${S.requests.length ? S.requests.map((r) => `<div class="item"><div class="body"><strong>${esc(r.name || r.email)}</strong><div class="note">${esc(r.email)} · asked ${when(r.created_at)}</div></div><button class="btn small" type="button" data-approve="${esc(r.user_id)}">Approve</button><button class="flag" type="button" data-deny="${esc(r.user_id)}">Decline</button></div>`).join('') : '<p class="muted">Nobody is waiting. To add someone, have them open this page, create a login and tap Ask for access.</p>'}</section>` : ''}
+      <button class="btn ghost" type="button" id="signout">Sign out</button>`;
+  }
+
+  function vGate() {
+    $('nav').classList.add('hidden'); $('years').innerHTML = ''; $('asof').textContent = 'Sign in to continue';
+    if (!sb) return `<div class="gate card"><h2>Not connected</h2><p class="muted">This page is missing its connection settings.</p></div>`;
+    if (S.user) return `<div class="gate card"><h2>${S.requested ? 'Waiting for approval' : 'You are signed in'}</h2>
+        <p class="muted">${esc(S.user.email)} ${S.requested ? 'has asked for access. The owner approves it from the Team screen.' : 'does not have access to the Command Center yet.'}</p>
+        ${S.requested ? '' : '<label class="field">Your name<input id="req-name" maxlength="80" autocomplete="name"></label><button class="btn" type="button" id="req-access">Ask for access</button>'}
+        <button class="btn ghost" type="button" id="recheck">Check again</button><button class="btn ghost" type="button" id="signout">Sign out</button></div>`;
+    return `<form class="gate card" id="gate-form"><h2>Sign in</h2>
+        <label class="field">Email<input id="gate-email" type="email" autocomplete="username" required></label>
+        <label class="field">Password<input id="gate-pass" type="password" autocomplete="current-password" minlength="8" required></label>
+        <button class="btn" type="submit" data-mode="in">Sign in</button><button class="btn ghost" type="submit" data-mode="up">Create a login</button>
+        <p class="note" id="gate-msg">${esc(S.gateMsg)}</p></form>`;
+  }
+
+  /* ---------- render + routing ---------- */
+  const VIEWS = { pulse: vPulse, providers: vProviders, 'follow-ups': vFollowups, advisor: vAdvisor, team: vTeam };
+  const route = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pulse');
+  function render() {
+    if (!S.me) { view.innerHTML = vGate(); return; }
+    $('nav').classList.remove('hidden');
+    if (!S.snapshot) { $('asof').textContent = 'No numbers loaded yet'; view.innerHTML = '<div class="card"><h2>No numbers loaded yet</h2><p class="muted">The clinic numbers have not been loaded into the Command Center.</p></div>'; return; }
+    if (!S.year) S.year = S.snapshot.years[S.snapshot.years.length - 1];
+    const r = route();
+    $('asof').textContent = 'Numbers as of ' + new Date(S.snapshot.asOf + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    $('years').innerHTML = r === 'pulse' || r === 'providers' ? S.snapshot.years.map((y) => `<button class="chip" type="button" data-year="${y}" aria-pressed="${y === S.year}">${y}</button>`).join('') : '';
+    document.querySelectorAll('#nav a').forEach((a) => a.getAttribute('href') === '#' + r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    const n = S.followups.filter((f) => f.status !== 'done').length, badge = $('pending-count');
+    badge.textContent = n; badge.classList.toggle('hidden', !n);
+    view.innerHTML = VIEWS[r]();
+    if (r === 'advisor') { const c = $('chat'); if (c && c.lastElementChild) c.lastElementChild.scrollIntoView({ block: 'nearest' }); }
+  }
+  async function refresh() { if (S.user || PREVIEW) { await loadAll(); render(); } }
+
+  /* ---------- send to someone ---------- */
+  function openSheet(subject, detail) {
+    const names = S.members.map((m) => m.name || m.email);
+    const wrap = document.createElement('div'); wrap.className = 'sheet-wrap'; wrap.id = 'sheet';
+    wrap.innerHTML = `<form class="sheet" id="sheet-form" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <h2 id="sheet-title">Ask someone to look into this</h2><div class="quote"><strong>${esc(subject)}</strong>\n${esc(detail)}</div>
+      <label class="field">Who should look into it?<input id="sheet-who" list="sheet-names" required maxlength="80" autocomplete="off" placeholder="Name"><datalist id="sheet-names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <label class="field">What do you want to know?<textarea id="sheet-note" maxlength="1000" placeholder="Look into this and tell me why."></textarea></label>
+      <div class="row"><button class="btn ghost" type="button" id="sheet-cancel">Cancel</button><button class="btn" type="submit">Send, mark pending</button></div></form>`;
+    wrap.dataset.subject = subject; wrap.dataset.detail = detail;
+    document.body.appendChild(wrap); $('sheet-who').focus();
+  }
+  const closeSheet = () => { const s = $('sheet'); if (s) s.remove(); };
+
+  async function addFollowup(row) {
+    if (PREVIEW) { S.followups.unshift({ id: 'p' + Date.now(), created_at: new Date().toISOString(), status: 'pending', ...row }); toast('Sent. Marked pending.'); return true; }
+    return run(sb.from('vibrant_followups').insert(row), 'Sent. Marked pending.');
+  }
+  async function ask(text) {
+    if (S.asking || !text.trim()) return;
+    const mine = { role: 'user', author: myName(), content: text.trim() };
+    S.asking = true;
+    S.chat.push({ id: 'tmp' + Date.now(), created_at: new Date().toISOString(), ...mine }); render();
+    let answer = null;
+    if (PREVIEW) { answer = 'Preview only: on the live page the advisor answers here using the clinic numbers, the playbook and the open follow-ups.'; }
+    else {
+      await run(sb.from('vibrant_chat').insert(mine));
+      const history = S.chat.slice(-24).map((m) => ({ role: m.role, content: m.content }));
+      try {
+        const { data, error } = await sb.functions.invoke('vibrant-advisor', { body: { messages: history } });
+        if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (_) {} throw new Error(msg); }
+        answer = data.text + (data.truncated ? '\n\n(Answer was cut short. Ask me to continue.)' : '');
+        await run(sb.from('vibrant_chat').insert({ role: 'assistant', author: 'Advisor', content: answer }));
+      } catch (e) { console.error(e); toast('The advisor could not answer: ' + e.message, true); }
+    }
+    S.asking = false;
+    if (PREVIEW && answer) S.chat.push({ id: 'a' + Date.now(), created_at: new Date().toISOString(), role: 'assistant', content: answer });
+    if (PREVIEW) render(); else await refresh();
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', async (e) => {
+    const t = e.target.closest('button'); if (!t) { if (e.target.id === 'sheet') closeSheet(); return; }
+    const d = t.dataset;
+    if (d.year) { S.year = Number(d.year); render(); }
+    else if (d.flag) openSheet(d.flag, d.detail || '');
+    else if (t.id === 'sheet-cancel') closeSheet();
+    else if (d.starter) ask(d.starter);
+    else if (d.copy) {
+      const f = S.followups.find((x) => String(x.id) === d.copy); if (!f) return;
+      const text = `${f.assignee}, please look into this:\n${f.subject}\n${f.detail || ''}\n${f.note || ''}`.trim();
+      try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a text or email.'); } catch (_) { toast('Could not copy on this device.', true); }
+    }
+    else if (d.delFu) { if (PREVIEW) S.followups = S.followups.filter((x) => String(x.id) !== d.delFu); else await run(sb.from('vibrant_followups').delete().eq('id', d.delFu), 'Deleted.'); await refresh(); }
+    else if (d.delPb) { if (PREVIEW) S.playbook = S.playbook.filter((x) => String(x.id) !== d.delPb); else await run(sb.from('vibrant_playbook').delete().eq('id', d.delPb), 'Removed.'); await refresh(); }
+    else if (d.pin) {
+      const m = S.chat.find((x) => String(x.id) === d.pin); if (!m) return;
+      const row = { body: m.content.slice(0, 1500), created_by_name: myName() };
+      if (PREVIEW) { S.playbook.push({ id: 'pb' + Date.now(), created_at: new Date().toISOString(), ...row }); toast('Added to the playbook.'); } else await run(sb.from('vibrant_playbook').insert(row), 'Added to the playbook.');
+      await refresh();
+    }
+    else if (d.approve) {
+      const r = S.requests.find((x) => x.user_id === d.approve); if (!r) return;
+      if (await run(sb.from('vibrant_members').insert({ user_id: r.user_id, email: r.email, name: r.name, role: 'member' }), 'Approved.')) await run(sb.from('vibrant_requests').delete().eq('user_id', r.user_id));
+      await refresh();
+    }
+    else if (d.deny) { await run(sb.from('vibrant_requests').delete().eq('user_id', d.deny), 'Declined.'); await refresh(); }
+    else if (d.remove) { await run(sb.from('vibrant_members').delete().eq('user_id', d.remove), 'Removed.'); await refresh(); }
+    else if (t.id === 'signout') { if (sb) await sb.auth.signOut(); }
+    else if (t.id === 'recheck') { await refresh(); }
+    else if (t.id === 'req-access') {
+      const name = ($('req-name').value || '').trim();
+      if (await run(sb.from('vibrant_requests').insert({ name: name || null }), 'Asked for access.')) { S.requested = true; render(); }
+    }
+  });
+  document.addEventListener('change', async (e) => {
+    const id = e.target.dataset && e.target.dataset.done; if (!id) return;
+    const done = e.target.checked, patch = { status: done ? 'done' : 'pending', done_at: done ? new Date().toISOString() : null, done_by_name: done ? myName() : null };
+    if (PREVIEW) Object.assign(S.followups.find((x) => String(x.id) === id), patch);
+    else await run(sb.from('vibrant_followups').update(patch).eq('id', id), done ? 'Checked off.' : 'Back to pending.');
+    await refresh();
+  });
+  document.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = e.target.id;
+    if (id === 'sheet-form') {
+      const s = $('sheet'), ok = await addFollowup({ assignee: $('sheet-who').value.trim(), subject: s.dataset.subject, detail: s.dataset.detail, note: $('sheet-note').value.trim() || null, created_by_name: myName() });
+      if (ok) { closeSheet(); await refresh(); }
+    } else if (id === 'ask-form') { const v = $('ask-input').value; $('ask-input').value = ''; ask(v); }
+    else if (id === 'pb-form') {
+      const v = $('pb-input').value.trim(); if (!v) return;
+      const row = { body: v, created_by_name: myName() };
+      if (PREVIEW) S.playbook.push({ id: 'pb' + Date.now(), created_at: new Date().toISOString(), ...row }); else await run(sb.from('vibrant_playbook').insert(row), 'Added to the playbook.');
+      await refresh();
+    } else if (id === 'gate-form') {
+      const mode = e.submitter && e.submitter.dataset.mode, email = $('gate-email').value.trim(), password = $('gate-pass').value;
+      const res = mode === 'up' ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
+      if (res.error) { S.gateMsg = res.error.message; render(); }
+      else if (mode === 'up' && !res.data.session) { S.gateMsg = 'Check your email for a confirmation link, then come back and sign in.'; render(); }
+    }
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+  window.addEventListener('hashchange', render);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && !S.asking && !$('sheet')) refresh(); });
+
+  /* ---------- start ---------- */
+  if (PREVIEW) { loadAll().then(render); }
+  else if (!sb) { render(); }
+  else {
+    sb.auth.onAuthStateChange((_evt, session) => {
+      const u = session ? session.user : null;
+      if ((u && u.id) === (S.user && S.user.id) && S.me) return; // token refresh, nothing changed
+      S.user = u; S.me = null; S.gateMsg = '';
+      if (!u) { render(); return; }
+      setTimeout(refresh, 0); // never await Supabase calls inside the auth callback
+    });
+  }
+})();
