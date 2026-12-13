@@ -77,6 +77,16 @@
     S.snapshot.providers.forEach((p) => { const c = calc(p, y); if (c) { collected += c.collected; net += c.net; pay += c.pay; } });
     return { collected, net, pay };
   }
+  function groupTotals(y) {
+    const map = new Map();
+    S.snapshot.providers.forEach((p) => {
+      const c = calc(p, y); if (!c || !p.group) return;
+      const g = map.get(p.group) || { name: p.group, names: [], collected: 0, pay: 0, laundry: 0, net: 0 };
+      g.names.push(p.name); g.collected += c.collected; g.pay += c.pay; g.laundry += c.laundry || 0; g.net += c.net;
+      map.set(p.group, g);
+    });
+    return [...map.values()].map((g) => ({ ...g, share: g.collected ? (g.pay / g.collected) * 100 : 0 }));
+  }
   const prevYear = (y) => { const i = S.snapshot.years.indexOf(y); return i > 0 ? S.snapshot.years[i - 1] : null; };
   function delta(now, before, lowerIsBetter) {
     if (before == null || !before) return '<span class="delta flat">no earlier year</span>';
@@ -113,6 +123,15 @@
     const y = S.year, py = prevYear(y), t = totals(y), tp = py ? totals(py) : null;
     const cl = S.snapshot.clinic[y] || {}, clp = py ? S.snapshot.clinic[py] || {} : {};
     const tile = (label, val, d, detail) => `<div class="card"><div class="label"><span>${label}</span>${flagBtn(label + ' ' + y, detail)}</div><div class="big num">${money(val)}</div>${d}</div>`;
+    const groups = groupTotals(y), groupsPrev = py ? groupTotals(py) : [];
+    const groupCards = groups.map((g) => {
+      const b = groupsPrev.find((x) => x.name === g.name);
+      const detail = `${g.name} (${g.names.join(', ')}), ${y}${ytd(y)}\nCollected ${money(g.collected)}\nWages + payroll taxes ${money(g.pay)} (${pct(g.share)} of collected)${g.laundry ? `\nLaundry ${money(g.laundry)}` : ''}\nLeft for clinic ${money(g.net)}`;
+      return `<article class="card"><div class="label"><span><h3>${esc(g.name)}</h3>${esc(g.names.join(', '))}</span>${flagBtn(g.name + ' total ' + y, detail)}</div>
+        <div class="big num">${money(g.net)}</div><span class="note">Left for clinic</span>${delta(g.net, b && b.net)}
+        <dl class="kv num"><dt>Collected</dt><dd>${money(g.collected)}</dd><dt>Wages + payroll taxes</dt><dd>${money(g.pay)}</dd>
+          ${g.laundry ? `<dt>Laundry</dt><dd>${money(g.laundry)}</dd>` : ''}<dt>Pay as share of collected</dt><dd>${pct(g.share)}</dd></dl></article>`;
+    }).join('');
     const ins = insights(y), max = Math.max(...S.snapshot.providers.map((p) => { const c = calc(p, y); return c ? Math.abs(c.net) : 0; }), 1);
     const rows = S.snapshot.providers.map((p) => ({ p, c: calc(p, y) })).filter((r) => r.c).sort((a, b) => b.c.net - a.c.net);
     return `
@@ -122,6 +141,7 @@
       ${tile('Clinic sales (QuickBooks)', cl.sales || 0, delta(cl.sales, clp.sales), `Clinic sales ${money(cl.sales || 0)} in ${y}${ytd(y)}.`)}
       ${tile('Clinic net income (QuickBooks)', cl.netIncome || 0, delta(cl.netIncome, clp.netIncome), `Clinic net income ${money(cl.netIncome || 0)} in ${y}${ytd(y)}.`)}
     </div>
+    ${groupCards ? `<h2>Totals by category</h2><div class="grid">${groupCards}</div>` : ''}
     <section class="card"><div class="row"><h2>What needs attention</h2><span class="note">${y}${ytd(y)}</span></div>
       ${ins.length ? ins.map((i) => `<div class="item"><span class="stripe ${i.cls}"></span><div class="body">${esc(i.text)}</div>${flagBtn(i.sub, i.text)}</div>`).join('') : '<p class="muted">Nothing flagged for this year.</p>'}
     </section>
