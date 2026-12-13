@@ -35,6 +35,15 @@
   /* ---------- data ---------- */
   async function loadAll() {
     if (PREVIEW) { Object.assign(S, JSON.parse(JSON.stringify(PREVIEW))); return true; }
+    // Two-step sign-in: once an authenticator is set up, the database only answers after the code is entered.
+    const aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    S.mfaOn = !!(aal.data && aal.data.nextLevel === 'aal2');
+    S.needCode = S.mfaOn && aal.data.currentLevel !== 'aal2';
+    if (S.needCode) {
+      const f = await sb.auth.mfa.listFactors();
+      S.factorId = f.data && f.data.totp && f.data.totp[0] ? f.data.totp[0].id : null;
+      S.me = null; return false;
+    }
     const mine = await sb.from('vibrant_members').select('user_id,email,name,role').eq('user_id', S.user.id).maybeSingle();
     S.me = mine.data || null;
     if (!S.me) {
@@ -231,6 +240,14 @@
     return `<section class="card"><h2>Who has access</h2><p class="note">Everyone listed here sees every number in the Command Center, including pay.</p>
         ${S.members.map((m) => `<div class="item"><div class="body"><strong>${esc(m.name || m.email)}</strong> <span class="pill ${m.role === 'owner' ? 'info' : 'good'}">${m.role === 'owner' ? 'Owner' : 'Member'}</span><div class="note">${esc(m.email)}</div></div>${owner && m.role !== 'owner' ? `<button class="flag" type="button" data-remove="${esc(m.user_id)}">Remove</button>` : ''}</div>`).join('')}</section>
       ${owner ? `<section class="card"><h2>Waiting for approval</h2>${S.requests.length ? S.requests.map((r) => `<div class="item"><div class="body"><strong>${esc(r.name || r.email)}</strong><div class="note">${esc(r.email)} · asked ${when(r.created_at)}</div></div><button class="btn small" type="button" data-approve="${esc(r.user_id)}">Approve</button><button class="flag" type="button" data-deny="${esc(r.user_id)}">Decline</button></div>`).join('') : '<p class="muted">Nobody is waiting. To add someone, have them open this page, create a login and tap Ask for access.</p>'}</section>` : ''}
+      <section class="card"><div class="row"><h2>Two-step sign-in</h2><span class="pill ${S.mfaOn ? 'good' : 'warn'}">${S.mfaOn ? 'On' : 'Off'}</span></div>
+        ${S.mfaOn ? '<p class="muted">This login needs a code from your authenticator app each time you sign in.</p>'
+          : S.enroll ? `<p class="muted">Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password), then enter the 6-digit code it shows.</p>
+            <img src="${S.enroll.qr}" alt="QR code for your authenticator app" width="180" height="180" style="background:#fff;border-radius:8px;padding:6px">
+            <p class="note">Can’t scan? Type this key into the app instead: <span class="num">${esc(S.enroll.secret)}</span></p>
+            <form id="mfa-enroll-form"><label class="field">Code<input id="mfa-enroll-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button class="btn" type="submit">Turn on</button></form>`
+          : '<p class="muted">Adds a 6-digit code from an authenticator app on top of your password. Each person turns it on for their own login.</p><button class="btn" type="button" id="mfa-start">Turn on two-step sign-in</button>'}
+      </section>
       <button class="btn ghost" type="button" id="signout">Sign out</button>`;
   }
 
@@ -354,6 +371,11 @@
   function vGate() {
     $('nav').classList.add('hidden'); $('years').innerHTML = ''; $('asof').textContent = 'Sign in to continue';
     if (!sb) return `<div class="gate card"><h2>Not connected</h2><p class="muted">This page is missing its connection settings.</p></div>`;
+    if (S.user && S.needCode) return `<form class="gate card" id="mfa-form"><h2>Enter your 6-digit code</h2>
+        <p class="muted">Open your authenticator app and enter the code for Vibrant Command Center.</p>
+        <label class="field">Code<input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus></label>
+        <button class="btn" type="submit">Continue</button><button class="btn ghost" type="button" id="signout">Sign out</button>
+        <p class="note" id="mfa-msg"></p></form>`;
     if (S.user) return `<div class="gate card"><h2>${S.requested ? 'Waiting for approval' : 'You are signed in'}</h2>
         <p class="muted">${esc(S.user.email)} ${S.requested ? 'has asked for access. The owner approves it from the Team screen.' : 'does not have access to the Command Center yet.'}</p>
         ${S.requested ? '' : '<label class="field">Your name<input id="req-name" maxlength="80" autocomplete="name"></label><button class="btn" type="button" id="req-access">Ask for access</button>'}
@@ -455,6 +477,10 @@
     else if (d.remove) { await run(sb.from('vibrant_members').delete().eq('user_id', d.remove), 'Removed.'); await refresh(); }
     else if (t.id === 'signout') { if (sb) await sb.auth.signOut(); }
     else if (t.id === 'recheck') { await refresh(); }
+    else if (t.id === 'mfa-start') {
+      const data = await run(sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Command Center ' + Date.now() }));
+      if (data && data.totp) { S.enroll = { id: data.id, qr: data.totp.qr_code, secret: data.totp.secret }; render(); }
+    }
     else if (t.id === 'req-access') {
       const name = ($('req-name').value || '').trim();
       if (await run(sb.from('vibrant_requests').insert({ name: name || null }), 'Asked for access.')) { S.requested = true; render(); }
@@ -479,6 +505,13 @@
       const row = { body: v, created_by_name: myName() };
       if (PREVIEW) S.playbook.push({ id: 'pb' + Date.now(), created_at: new Date().toISOString(), ...row }); else await run(sb.from('vibrant_playbook').insert(row), 'Added to the playbook.');
       await refresh();
+    } else if (id === 'mfa-form') {
+      const r = await sb.auth.mfa.challengeAndVerify({ factorId: S.factorId, code: $('mfa-code').value.trim() });
+      if (r.error) { $('mfa-code').value = ''; $('mfa-msg').textContent = 'That code did not work. Try the newest code.'; }
+      else { S.needCode = false; await refresh(); }
+    } else if (id === 'mfa-enroll-form') {
+      const ok = await run(sb.auth.mfa.challengeAndVerify({ factorId: S.enroll.id, code: $('mfa-enroll-code').value.trim() }), 'Two-step sign-in is on.');
+      if (ok) { S.enroll = null; S.mfaOn = true; render(); }
     } else if (id === 'lock-form') {
       if (S.lock.hash && (await sha(S.lock.salt + $('lock-code').value.trim())) === S.lock.hash) { S.unlocked = true; render(); }
       else { $('lock-code').value = ''; $('lock-msg').textContent = 'That passcode is not right.'; }
