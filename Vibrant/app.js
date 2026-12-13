@@ -64,7 +64,9 @@
   function calc(p, y) {
     const d = p.y[y]; if (!d) return null;
     const pay = d.wages + d.taxes, net = d.collected - pay - (d.laundry || 0);
-    return { ...d, pay, net, share: d.collected ? (pay / d.collected) * 100 : 0 };
+    const D = S.snapshot.detail, x = D && String(D.year) === String(y) && D.p[p.id];
+    const jane = x ? { products: x.m.reduce((s, r) => s + r[2], 0), appts: x.m.reduce((s, r) => s + r[3], 0), patients: x.uniq } : {};
+    return { ...d, ...jane, pay, net, share: d.collected ? (pay / d.collected) * 100 : 0 };
   }
   function status(p, c) {
     if (!p.target) return { cls: 'info', text: 'Owner' };
@@ -73,19 +75,28 @@
     return { cls: 'bad', text: 'Far above range' };
   }
   function totals(y) {
-    let collected = 0, net = 0, pay = 0;
-    S.snapshot.providers.forEach((p) => { const c = calc(p, y); if (c) { collected += c.collected; net += c.net; pay += c.pay; } });
-    return { collected, net, pay };
+    let collected = 0, net = 0, pay = 0, products = 0, appts = null;
+    S.snapshot.providers.forEach((p) => { const c = calc(p, y); if (c) { collected += c.collected; net += c.net; pay += c.pay; products += c.products || 0; if (c.appts != null) appts = (appts || 0) + c.appts; } });
+    return { collected, net, pay, products, appts, patients: uniq('all', y) };
   }
+  const count = (v) => Math.round(v || 0).toLocaleString('en-US');
+  // Extra rows from Jane: products vs appointments, visits and individual patients.
+  function janeRows(o) {
+    if (o.appts == null) return '';
+    return `<dt>Products sold</dt><dd>${money(o.products || 0)}</dd><dt>Appointments and services</dt><dd>${money(o.collected - (o.products || 0))}</dd>
+      <dt>Appointments seen</dt><dd>${count(o.appts)}</dd>${o.patients != null ? `<dt>Individual patients</dt><dd>${count(o.patients)}</dd><dt>Visits per patient</dt><dd>${o.patients ? (o.appts / o.patients).toFixed(1) : '0'}</dd>` : ''}`;
+  }
+  const janeText = (o) => (o.appts == null ? '' : `\nProducts sold ${money(o.products || 0)}\nAppointments and services ${money(o.collected - (o.products || 0))}\nAppointments seen ${count(o.appts)}${o.patients != null ? `\nIndividual patients ${count(o.patients)}` : ''}`);
+  const uniq = (name, y) => { const u = S.snapshot.unique; return u && u[name] && u[name][y] != null ? u[name][y] : null; };
   function groupTotals(y) {
     const map = new Map();
     S.snapshot.providers.forEach((p) => {
       const c = calc(p, y); if (!c || !p.group) return;
-      const g = map.get(p.group) || { name: p.group, names: [], collected: 0, pay: 0, laundry: 0, net: 0 };
-      g.names.push(p.name); g.collected += c.collected; g.pay += c.pay; g.laundry += c.laundry || 0; g.net += c.net;
+      const g = map.get(p.group) || { name: p.group, names: [], collected: 0, pay: 0, laundry: 0, net: 0, products: 0, appts: null };
+      g.names.push(p.name); g.collected += c.collected; g.pay += c.pay; g.laundry += c.laundry || 0; g.net += c.net; g.products += c.products || 0; if (c.appts != null) g.appts = (g.appts || 0) + c.appts;
       map.set(p.group, g);
     });
-    return [...map.values()].map((g) => ({ ...g, share: g.collected ? (g.pay / g.collected) * 100 : 0 }));
+    return [...map.values()].map((g) => ({ ...g, patients: uniq(g.name, y), share: g.collected ? (g.pay / g.collected) * 100 : 0 }));
   }
   const prevYear = (y) => { const i = S.snapshot.years.indexOf(y); return i > 0 ? S.snapshot.years[i - 1] : null; };
   function delta(now, before, lowerIsBetter) {
@@ -123,14 +134,15 @@
     const y = S.year, py = prevYear(y), t = totals(y), tp = py ? totals(py) : null;
     const cl = S.snapshot.clinic[y] || {}, clp = py ? S.snapshot.clinic[py] || {} : {};
     const tile = (label, val, d, detail) => `<div class="card"><div class="label"><span>${label}</span>${flagBtn(label + ' ' + y, detail)}</div><div class="big num">${money(val)}</div>${d}</div>`;
+    const ntile = (label, shown, d, detail) => `<div class="card"><div class="label"><span>${label}</span>${flagBtn(label + ' ' + y, detail)}</div><div class="big num">${shown}</div>${d}</div>`;
     const groups = groupTotals(y), groupsPrev = py ? groupTotals(py) : [];
     const groupCards = groups.map((g) => {
       const b = groupsPrev.find((x) => x.name === g.name);
-      const detail = `${g.name} (${g.names.join(', ')}), ${y}${ytd(y)}\nCollected ${money(g.collected)}\nWages + payroll taxes ${money(g.pay)} (${pct(g.share)} of collected)${g.laundry ? `\nLaundry ${money(g.laundry)}` : ''}\nLeft for clinic ${money(g.net)}`;
+      const detail = `${g.name} (${g.names.join(', ')}), ${y}${ytd(y)}\nCollected ${money(g.collected)}\nWages + payroll taxes ${money(g.pay)} (${pct(g.share)} of collected)${g.laundry ? `\nLaundry ${money(g.laundry)}` : ''}\nLeft for clinic ${money(g.net)}${janeText(g)}`;
       return `<article class="card"><div class="label"><span><h3>${esc(g.name)}</h3>${esc(g.names.join(', '))}</span>${flagBtn(g.name + ' total ' + y, detail)}</div>
         <div class="big num">${money(g.net)}</div><span class="note">Left for clinic</span>${delta(g.net, b && b.net)}
         <dl class="kv num"><dt>Collected</dt><dd>${money(g.collected)}</dd><dt>Wages + payroll taxes</dt><dd>${money(g.pay)}</dd>
-          ${g.laundry ? `<dt>Laundry</dt><dd>${money(g.laundry)}</dd>` : ''}<dt>Pay as share of collected</dt><dd>${pct(g.share)}</dd></dl></article>`;
+          ${g.laundry ? `<dt>Laundry</dt><dd>${money(g.laundry)}</dd>` : ''}<dt>Pay as share of collected</dt><dd>${pct(g.share)}</dd>${janeRows(g)}</dl></article>`;
     }).join('');
     const ins = insights(y), max = Math.max(...S.snapshot.providers.map((p) => { const c = calc(p, y); return c ? Math.abs(c.net) : 0; }), 1);
     const rows = S.snapshot.providers.map((p) => ({ p, c: calc(p, y) })).filter((r) => r.c).sort((a, b) => b.c.net - a.c.net);
@@ -140,6 +152,9 @@
       ${tile('Left after provider pay', t.net, delta(t.net, tp && tp.net), `${money(t.net)} left after wages, payroll taxes and laundry in ${y}${ytd(y)}.`)}
       ${tile('Clinic sales (QuickBooks)', cl.sales || 0, delta(cl.sales, clp.sales), `Clinic sales ${money(cl.sales || 0)} in ${y}${ytd(y)}.`)}
       ${tile('Clinic net income (QuickBooks)', cl.netIncome || 0, delta(cl.netIncome, clp.netIncome), `Clinic net income ${money(cl.netIncome || 0)} in ${y}${ytd(y)}.`)}
+      ${t.appts != null ? `${ntile('Products sold', money(t.products), delta(t.products, tp && tp.products), `${money(t.products)} of products sold and ${money(t.collected - t.products)} from appointments and services in ${y}${ytd(y)}.`)}
+      ${ntile('Appointments seen', count(t.appts), delta(t.appts, tp && tp.appts), `${count(t.appts)} appointments seen in ${y}${ytd(y)} by the tracked providers.`)}
+      ${t.patients != null ? ntile('Individual patients', count(t.patients), delta(t.patients, tp && tp.patients), `${count(t.patients)} individual patients across ${count(t.appts)} appointments in ${y}${ytd(y)}.`) : ''}` : ''}
     </div>
     ${groupCards ? `<h2>Totals by category</h2><div class="grid">${groupCards}</div>` : ''}
     <section class="card"><div class="row"><h2>What needs attention</h2><span class="note">${y}${ytd(y)}</span></div>
@@ -158,7 +173,7 @@
     const cards = rows.map(({ p, c }) => {
       const st = status(p, c), hist = years.map((yy) => ({ yy, c: calc(p, yy) }));
       const maxNet = Math.max(...hist.map((h) => (h.c ? Math.abs(h.c.net) : 0)), 1);
-      const detail = `${p.name}, ${y}${ytd(y)}\nCollected ${money(c.collected)}\nWages + payroll taxes ${money(c.pay)} (${pct(c.share)} of collected)${c.laundry ? `\nLaundry ${money(c.laundry)}` : ''}\nLeft for clinic ${money(c.net)}`;
+      const detail = `${p.name}, ${y}${ytd(y)}\nCollected ${money(c.collected)}\nWages + payroll taxes ${money(c.pay)} (${pct(c.share)} of collected)${c.laundry ? `\nLaundry ${money(c.laundry)}` : ''}\nLeft for clinic ${money(c.net)}${janeText(c)}`;
       return `<article class="card">
         <div class="label"><span><h3>${esc(p.name)}</h3>${esc(p.role)}</span>${flagBtn(p.name + ' ' + y, detail)}</div>
         <div class="row"><span class="big num">${pct(c.share)}</span><span class="pill ${st.cls}">${st.text}</span></div>
@@ -168,10 +183,11 @@
         <span class="note">Pay as a share of collected${p.target ? `. Green band is the ${p.target[0]}–${p.target[1]}% range` : ''}${c.share > 100 ? '. Bar is capped at 100%' : ''}.</span>
         <dl class="kv num"><dt>Collected</dt><dd>${money(c.collected)}</dd><dt>Wages + payroll taxes</dt><dd>${money(c.pay)}</dd>
           ${c.laundry ? `<dt>Laundry</dt><dd>${money(c.laundry)}</dd>` : ''}<dt>Left for clinic</dt><dd>${money(c.net)}</dd>
-          <dt>Invoices</dt><dd>${(c.invoices || 0).toLocaleString('en-US')}</dd></dl>
+          <dt>Invoices</dt><dd>${(c.invoices || 0).toLocaleString('en-US')}</dd>${janeRows(c)}</dl>
         <div><span class="note">Left for clinic, ${years[0]}–${years[years.length - 1]}</span>
           <div class="mini" role="img" aria-label="${esc(hist.map((h) => h.yy + ': ' + (h.c ? money(h.c.net) : 'not here')).join(', '))}">
           ${hist.map((h) => `<span class="${h.yy === y ? 'now' : ''}${h.c && h.c.net < 0 ? ' neg' : ''}" style="height:${h.c ? Math.max(6, (Math.abs(h.c.net) / maxNet) * 100) : 0}%" title="${h.yy}: ${h.c ? money(h.c.net) : 'not here'}"></span>`).join('')}</div></div>
+        ${S.snapshot.detail && S.snapshot.detail.p[p.id] ? `<a class="btn ghost" href="#review-${p.id}">Open ${S.snapshot.detail.year} review</a>` : ''}
       </article>`;
     }).join('');
     return `<div class="row"><h2>Providers, most expensive first</h2><span class="note">${y}${ytd(y)}</span></div><div class="grid">${cards}</div>
@@ -231,6 +247,82 @@
     return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
 
+  /* ---------- in-depth review, one tab per person ---------- */
+  const sum = (arr) => arr.reduce((s, v) => s + (v || 0), 0);
+  function svgBars(labels, a, b, fmt, nameA, nameB) {
+    const W = 640, H = 200, L = 44, B = 22, T = 8, n = labels.length, max = Math.max(...a.map((v, i) => v + (b ? b[i] : 0)), 1), bw = (W - L) / n;
+    const y = (v) => T + (H - T - B) * (1 - v / max);
+    const ticks = [0, 0.5, 1].map((f) => '<line x1="' + L + '" x2="' + W + '" y1="' + y(max * f) + '" y2="' + y(max * f) + '" stroke="var(--line)"/><text x="' + (L - 6) + '" y="' + (y(max * f) + 4) + '" text-anchor="end">' + fmt(max * f) + '</text>').join('');
+    const bars = labels.map((l, i) => {
+      const x = L + i * bw + bw * 0.16, w = bw * 0.68, ha = y(0) - y(a[i]), hb = b ? y(0) - y(b[i]) : 0;
+      return '<rect x="' + x + '" y="' + y(a[i]) + '" width="' + w + '" height="' + ha + '" rx="2" fill="var(--accent)"><title>' + l + ': ' + nameA + ' ' + fmt(a[i]) + '</title></rect>' +
+        (b ? '<rect x="' + x + '" y="' + (y(a[i]) - hb - (hb ? 1 : 0)) + '" width="' + w + '" height="' + hb + '" rx="2" fill="var(--accent-2)"><title>' + l + ': ' + nameB + ' ' + fmt(b[i]) + '</title></rect>' : '') +
+        '<text x="' + (x + w / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + l.slice(0, 3) + '</text>';
+    }).join('');
+    const desc = labels.map((l, i) => l + ': ' + nameA + ' ' + fmt(a[i]) + (b ? ', ' + nameB + ' ' + fmt(b[i]) : '')).join('; ');
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(desc) + '">' + ticks + bars + '</svg>' +
+      '<div class="legend"><span><i style="background:var(--accent)"></i>' + nameA + '</span>' + (b ? '<span><i style="background:var(--accent-2)"></i>' + nameB + '</span>' : '') + '</div>';
+  }
+  function svgLines(labels, series, target, maxV) {
+    const W = 640, H = 200, L = 44, B = 22, T = 8, n = labels.length, max = maxV || Math.max(...series.flatMap((s) => s.v.filter((v) => v != null)), target || 0, 1) * 1.1;
+    const x = (i) => L + (W - L) * (i + 0.5) / n, y = (v) => T + (H - T - B) * (1 - Math.min(v, max) / max);
+    const ticks = [0, 0.5, 1].map((f) => '<line x1="' + L + '" x2="' + W + '" y1="' + y(max * f) + '" y2="' + y(max * f) + '" stroke="var(--line)"/><text x="' + (L - 6) + '" y="' + (y(max * f) + 4) + '" text-anchor="end">' + Math.round(max * f) + '%</text>').join('');
+    const lines = series.map((s) => '<polyline fill="none" stroke="' + s.c + '" stroke-width="2" points="' + s.v.map((v, i) => (v == null ? '' : x(i) + ',' + y(v))).join(' ') + '"/>' +
+      s.v.map((v, i) => (v == null ? '' : '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3" fill="' + s.c + '"><title>' + labels[i] + ': ' + s.name + ' ' + pct(v) + '</title></circle>')).join('')).join('');
+    const tl = target ? '<line x1="' + L + '" x2="' + W + '" y1="' + y(target) + '" y2="' + y(target) + '" stroke="var(--warn)" stroke-dasharray="5 4"/>' : '';
+    const xl = labels.map((l, i) => '<text x="' + x(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + l.slice(0, 3) + '</text>').join('');
+    const desc = series.map((s) => s.name + ': ' + labels.map((l, i) => l + ' ' + (s.v[i] == null ? 'none' : pct(s.v[i]))).join(', ')).join('; ');
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(desc) + '">' + ticks + tl + lines + xl + '</svg>' +
+      '<div class="legend">' + series.map((s) => '<span><i style="background:' + s.c + '"></i>' + s.name + '</span>').join('') + (target ? '<span><i style="background:var(--warn)"></i>' + target + '% target</span>' : '') + '</div>';
+  }
+  function vReview() {
+    const D = S.snapshot.detail, id = location.hash.slice(8);
+    if (!D) return '<div class="card"><h2>No in-depth reviews loaded yet</h2></div>';
+    const people = S.snapshot.providers.filter((p) => D.p[p.id]);
+    const p = people.find((x) => x.id === id) || people[0], d = D.p[p.id], y = D.year, c = calc(p, y), M = D.months;
+    const col = (i) => d.m.map((r) => r[i]);
+    const inv = col(0), coll = col(1), prod = col(2), arr = col(3), can = col(4), ns = col(5), uq = col(6), nw = col(7), sch = col(8), bk = col(9);
+    const tArr = sum(arr), tCan = sum(can), tNs = sum(ns), den = tArr + tCan + tNs || 1, canRate = (tCan / den) * 100, nsRate = (tNs / den) * 100;
+    const util = sum(sch) ? (sum(bk) / sum(sch)) * 100 : null, clinicAvg = sum(D.clinicUtil) / D.clinicUtil.filter((v) => v != null).length;
+    const half = (v, from, to) => { const s = v.slice(from, to); return sum(s) / s.length; };
+    const revCh = half(inv, 0, 6) ? ((half(inv, 6, 11) - half(inv, 0, 6)) / half(inv, 0, 6)) * 100 : 0;
+    const rate = (cls, text) => '<span class="pill ' + cls + '">' + text + '</span>';
+    const rUtil = util == null ? rate('info', 'No schedule set') : util >= 80 ? rate('good', 'Successful') : util >= 65 ? rate('warn', 'Needs improvement') : rate('bad', 'Below expectations');
+    const rCan = canRate < 10 ? rate('good', 'Successful') : canRate <= 15 ? rate('warn', 'Needs improvement') : rate('bad', 'Below expectations');
+    const rRev = revCh >= 0 ? rate('good', 'Growing') : revCh > -10 ? rate('warn', 'Easing') : rate('bad', 'Needs improvement');
+    const st = status(p, c);
+    const stats = [
+      ['Net contribution', money(c.net), 'Collected ' + money(c.collected) + ' vs pay and payroll taxes ' + money(c.pay) + (c.laundry ? ' and laundry ' + money(c.laundry) : '') + '. Pay is ' + pct(c.share) + ' of collections. Before rent, staff and supplies.', rate(st.cls, st.text)],
+      ['Revenue invoiced', money(sum(inv)), 'Appointments and services ' + money(sum(inv) - sum(prod)) + ', products ' + money(sum(prod)) + '. Average month Jul–Nov vs Jan–Jun: ' + (revCh > 0 ? '+' : '') + pct(revCh) + '.', rRev],
+      ['Schedule utilization', util == null ? 'n/a' : pct(util), 'Target 80%. Clinic average ' + pct(clinicAvg) + '. Booked ' + count(sum(bk)) + ' of ' + count(sum(sch)) + ' scheduled hours.', rUtil],
+      ['New-patient retention', d.ret.cohort ? d.ret.four + ' of ' + d.ret.cohort : 'n/a', 'Patients first seen Jan–Sep who reached 4 or more visits. ' + d.ret.back + ' came back at least once; median ' + d.ret.median + ' visits.', d.ret.cohort ? rate(d.ret.four / d.ret.cohort >= 0.6 ? 'good' : d.ret.four / d.ret.cohort >= 0.4 ? 'warn' : 'bad', Math.round((d.ret.four / d.ret.cohort) * 100) + '% reach 4+') : ''],
+      ['New patients / month', half(nw, 6, 11).toFixed(1), 'Jul–Nov average vs ' + half(nw, 0, 6).toFixed(1) + ' in Jan–Jun. ' + count(sum(nw)) + ' new this year.', rate(half(nw, 6, 11) >= half(nw, 0, 6) ? 'good' : 'warn', half(nw, 6, 11) >= half(nw, 0, 6) ? 'Holding or growing' : 'Slowing')],
+      ['Cancellations / no-shows', pct(canRate) + ' / ' + pct(nsRate), 'Targets: cancellations under 10%, no-shows under 5%. ' + count(tCan) + ' cancelled and ' + count(tNs) + ' no-shows against ' + count(tArr) + ' arrived.', rCan],
+    ];
+    const detail = p.name + ' review, ' + y + ytd(y) + '\n' + stats.map((s) => s[0] + ': ' + s[1]).join('\n');
+    const row = (cells, tag) => '<tr>' + cells.map((v, i) => '<' + (tag || (i ? 'td' : 'th')) + (i ? ' class="num"' : ' scope="row"') + '>' + v + '</' + (tag || (i ? 'td' : 'th')) + '>').join('') + '</tr>';
+    const k = (v) => count(v);
+    return '<div class="chips" role="group" aria-label="Person">' + people.map((x) => '<a class="chip" href="#review-' + x.id + '"' + (x.id === p.id ? ' aria-current="true"' : '') + '>' + esc(x.name) + '</a>').join('') + '</div>' +
+      '<div class="row"><h2>' + esc(p.name) + ' — ' + y + ' review</h2>' + flagBtn(p.name + ' review ' + y, detail) + '</div>' +
+      '<p class="muted">' + esc(p.role) + ' · Jan 1 – ' + when(S.snapshot.asOf + 'T12:00:00') + ', ' + y + ' · Revenue and visits from Jane; pay from QuickBooks payroll</p>' +
+      '<div class="grid">' + stats.map((s, i) => '<div class="card"><div class="label"><span>' + (i + 1) + '. ' + s[0] + '</span>' + flagBtn(p.name + ': ' + s[0] + ' ' + y, s[0] + ': ' + s[1] + '\n' + s[2]) + '</div><div class="big num">' + s[1] + '</div><div>' + s[3] + '</div><span class="note">' + s[2] + '</span></div>').join('') + '</div>' +
+      '<section class="card"><h2>What they cost vs what they brought in</h2><dl class="kv num"><dt>Wages</dt><dd>' + money(c.wages) + '</dd><dt>Employer payroll taxes</dt><dd>' + money(c.taxes) + '</dd>' + (c.laundry ? '<dt>Laundry</dt><dd>' + money(c.laundry) + '</dd>' : '') + '<dt>Total cost to Vibrant</dt><dd>' + money(c.pay + (c.laundry || 0)) + '</dd><dt>Collected from their patients</dt><dd>' + money(c.collected) + '</dd><dt><strong>Net contribution before overhead</strong></dt><dd><strong>' + money(c.net) + '</strong></dd></dl></section>' +
+      '<section class="card"><h2>Revenue by month</h2>' + svgBars(M, inv.map((v, i) => v - prod[i]), prod, money, 'Appointments and services', 'Products') + '</section>' +
+      (util == null ? '' : '<section class="card"><h2>Schedule utilization</h2>' + svgLines(M, [{ name: p.name, c: 'var(--accent)', v: sch.map((s, i) => (s ? (bk[i] / s) * 100 : null)) }, { name: 'Clinic average', c: 'var(--muted)', v: D.clinicUtil }], 80, 110) + '<span class="note">Booked hours ÷ scheduled hours.</span></section>') +
+      '<section class="card"><h2>New patients by month</h2>' + svgBars(M, nw, null, k, 'New patients') + '</section>' +
+      '<section class="card"><h2>Cancellation rate by month</h2>' + svgLines(M, [{ name: 'Cancelled', c: 'var(--bad)', v: can.map((v, i) => { const t = arr[i] + v + ns[i]; return t ? (v / t) * 100 : null; }) }], 10) + '</section>' +
+      '<section class="card"><h2>Patient totals</h2><dl class="kv num"><dt>Individual patients seen</dt><dd>' + k(d.uniq) + '</dd><dt>Appointments seen</dt><dd>' + k(tArr) + '</dd><dt>Visits per patient</dt><dd>' + (d.uniq ? (tArr / d.uniq).toFixed(1) : '0') + '</dd><dt>Patients seen only once</dt><dd>' + k(d.once) + '</dd><dt>New patients this year</dt><dd>' + k(sum(nw)) + '</dd></dl></section>' +
+      '<section class="card"><h2>Flags to raise</h2><p><strong>Charting.</strong> Of the arrived visits in Jane, ' + k(d.charts[0]) + ' charts are signed, ' + k(d.charts[1]) + ' are still drafts and ' + k(d.charts[2]) + ' have no chart. Check whether this is clinic-wide practice before treating it as theirs.</p>' +
+        (revCh < -5 ? '<p><strong>Second-half slowdown.</strong> Average monthly revenue in Jul–Nov ran ' + pct(revCh) + ' against Jan–Jun. Worth asking what changed.</p>' : '') +
+        (canRate > 10 ? '<p><strong>Cancellations.</strong> ' + pct(canRate) + ' of appointments were cancelled, against a 10% target.</p>' : '') + '</section>' +
+      '<section class="card"><h2>Most common visit types</h2><dl class="kv num">' + d.top.map((t) => '<dt>' + esc(t[0]) + '</dt><dd>' + k(t[1]) + '</dd>').join('') + '</dl></section>' +
+      '<section class="card"><h2>Monthly data</h2><div class="scroll"><table class="tbl"><thead>' + row(['Month', 'Invoiced', 'Collected', 'Products', 'Arrived', 'Cancelled', 'No-show', 'Patients', 'New', 'Sched hrs', 'Booked hrs', 'Util %'], 'th') + '</thead><tbody>' +
+        M.map((m, i) => row([m, money(inv[i]), money(coll[i]), money(prod[i]), k(arr[i]), k(can[i]), k(ns[i]), k(uq[i]), k(nw[i]), sch[i].toFixed(1), bk[i].toFixed(1), sch[i] ? pct((bk[i] / sch[i]) * 100) : '–'])).join('') +
+        row(['Total', money(sum(inv)), money(sum(coll)), money(sum(prod)), k(tArr), k(tCan), k(tNs), k(d.uniq), k(sum(nw)), sum(sch).toFixed(1), sum(bk).toFixed(1), util == null ? '–' : pct(util)]) + '</tbody></table></div>' +
+        '<span class="note">The last month covers Dec 1–11 only.</span></section>' +
+      '<section class="card"><h2>How each number is worked out</h2><ul class="note"><li>Revenue is Jane’s invoiced total with this person as the staff member, by invoice month. Collected is what has been paid on those invoices.</li><li>Cost is QuickBooks payroll wages for the year plus calculated employer payroll taxes' + (c.laundry ? ', plus a share of laundry' : '') + '.</li><li>Utilization is Jane’s Hours Scheduled / Booked report. Cancellation and no-show rates are cancelled or no-show appointments ÷ (arrived + cancelled + no-show); rescheduled appointments are left out.</li><li>A new patient is someone who arrived for a new-patient, initial or first-appointment visit type with this person, counted in the month of that visit. Retention follows those first seen Jan to Sep and counts their arrived visits this year.</li><li>Targets are Vibrant’s proposed ones: utilization 80%+, cancellations under 10% (10–15% needs improvement), no-shows under 5%.</li></ul></section>';
+  }
+
   function vGate() {
     $('nav').classList.add('hidden'); $('years').innerHTML = ''; $('asof').textContent = 'Sign in to continue';
     if (!sb) return `<div class="gate card"><h2>Not connected</h2><p class="muted">This page is missing its connection settings.</p></div>`;
@@ -246,8 +338,8 @@
   }
 
   /* ---------- render + routing ---------- */
-  const VIEWS = { pulse: vPulse, providers: vProviders, 'follow-ups': vFollowups, advisor: vAdvisor, team: vTeam };
-  const route = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pulse');
+  const VIEWS = { pulse: vPulse, providers: vProviders, review: vReview, 'follow-ups': vFollowups, advisor: vAdvisor, team: vTeam };
+  const route = () => (location.hash.startsWith('#review') ? 'review' : VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pulse');
   function render() {
     if (!S.me) { view.innerHTML = vGate(); return; }
     if (S.lock && !S.unlocked && !PREVIEW) { if (!$('lock-form')) view.innerHTML = vLock(); return; }
@@ -257,7 +349,7 @@
     const r = route();
     $('asof').textContent = 'Numbers as of ' + new Date(S.snapshot.asOf + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     $('years').innerHTML = r === 'pulse' || r === 'providers' ? S.snapshot.years.map((y) => `<button class="chip" type="button" data-year="${y}" aria-pressed="${y === S.year}">${y}</button>`).join('') : '';
-    document.querySelectorAll('#nav a').forEach((a) => a.getAttribute('href') === '#' + r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    document.querySelectorAll('#nav a').forEach((a) => a.getAttribute('href') === '#' + (r === 'review' ? 'providers' : r) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     const n = S.followups.filter((f) => f.status !== 'done').length, badge = $('pending-count');
     badge.textContent = n; badge.classList.toggle('hidden', !n);
     view.innerHTML = VIEWS[r]();
