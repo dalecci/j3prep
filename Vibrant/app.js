@@ -323,6 +323,34 @@
       '<section class="card"><h2>How each number is worked out</h2><ul class="note"><li>Revenue is Jane’s invoiced total with this person as the staff member, by invoice month. Collected is what has been paid on those invoices.</li><li>Cost is QuickBooks payroll wages for the year plus calculated employer payroll taxes' + (c.laundry ? ', plus a share of laundry' : '') + '.</li><li>Utilization is Jane’s Hours Scheduled / Booked report. Cancellation and no-show rates are cancelled or no-show appointments ÷ (arrived + cancelled + no-show); rescheduled appointments are left out.</li><li>A new patient is someone who arrived for a new-patient, initial or first-appointment visit type with this person, counted in the month of that visit. Retention follows those first seen Jan to Sep and counts their arrived visits this year.</li><li>Targets are Vibrant’s proposed ones: utilization 80%+, cancellations under 10% (10–15% needs improvement), no-shows under 5%.</li></ul></section>';
   }
 
+  /* ---------- client retention: a monthly record with a year total ---------- */
+  function vRetention() {
+    const R = S.snapshot.retention;
+    if (!R) return '<div class="card"><h2>No retention record loaded yet</h2></div>';
+    const who = location.hash.slice(11) || 'clinic', people = S.snapshot.providers.filter((p) => R.p[p.id]);
+    const p = people.find((x) => x.id === who), d = p ? R.p[p.id] : R.clinic, name = p ? p.name : 'Whole clinic';
+    const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], last = +R.asOf.slice(5, 7);
+    const rows = d.m.slice(0, last), tot = [0, 1, 2, 3, 4, 5, 6].map((i) => (i ? sum(rows.map((r) => r[i])) : null));
+    const kept = (r) => { const base = r[1] - r[5]; return base > 0 ? ((r[2] + r[3]) / base) * 100 : null; };
+    const lostPct = (r) => { const base = r[1] - r[5]; return base > 0 ? (r[6] / base) * 100 : null; };
+    const cells = (label, r, seen) => '<tr><th scope="row">' + label + '</th>' + [seen, count(r[1]), count(r[2]), count(r[3])].concat(p ? [count(r[4])] : [], [count(r[5]), count(r[6]), kept(r) == null ? '–' : pct(kept(r))]).map((v) => '<td class="num">' + v + '</td>').join('') + '</tr>';
+    const head = ['Month', 'Patients seen', 'First seen', p ? 'Came back to ' + esc(name) : 'Came back', p ? 'Stayed with clinic' : 'Booked again', ...(p ? ['Other provider’s patient, not back'] : []), 'Too recent', 'Never came back', 'Kept %'];
+    const detail = name + ' client retention, ' + R.year + ' to ' + when(R.asOf + 'T12:00:00') + '\nFirst seen ' + count(tot[1]) + '\nCame back ' + count(tot[2]) + '\n' + (p ? 'Stayed with clinic ' : 'Booked again ') + count(tot[3]) + (p ? '\nOther provider’s patient, not back ' + count(tot[4]) : '') + '\nToo recent to tell ' + count(tot[5]) + '\nNever came back ' + count(tot[6]) + '\nKept ' + (kept(tot) == null ? 'n/a' : pct(kept(tot)));
+    const tile = (label, v, note, cls) => '<div class="card"><div class="label"><span>' + label + '</span></div><div class="big num' + (cls ? ' ' + cls : '') + '">' + v + '</div><span class="note">' + note + '</span></div>';
+    return '<div class="chips" role="group" aria-label="Who">' + [{ id: 'clinic', name: 'Whole clinic' }].concat(people).map((x) => '<a class="chip" href="#retention-' + x.id + '"' + ((p ? p.id : 'clinic') === x.id ? ' aria-current="true"' : '') + '>' + esc(x.name) + '</a>').join('') + '</div>' +
+      '<div class="row"><h2>Client retention — ' + esc(name) + '</h2>' + flagBtn(name + ' client retention ' + R.year, detail) + '</div>' +
+      '<p class="muted">' + R.year + ', Jan 1 – ' + when(R.asOf + 'T12:00:00') + ' · From Jane appointments · Updated monthly</p>' +
+      '<div class="grid">' + tile('Kept', kept(tot) == null ? 'n/a' : pct(kept(tot)), 'Of ' + count(tot[1] - tot[5]) + ' patients first seen more than 60 days ago, the share who came back' + (p ? ' or stayed with the clinic.' : ' or booked again.')) +
+        tile('Never came back', count(tot[6]), (lostPct(tot) == null ? '' : pct(lostPct(tot)) + ' of those patients. ') + 'One visit, nobody else at the clinic since, nothing booked.', 'down') +
+        tile('Came back' + (p ? ' to ' + esc(name) : ''), count(tot[2]), 'Two or more visits this year.') +
+        tile('Too recent to tell', count(tot[5]), 'One visit in the last 60 days.') + '</div>' +
+      '<section class="card"><h2>Share kept, by month first seen</h2>' + svgLines(MN.slice(0, last), [{ name: 'Kept', c: 'var(--good)', v: rows.map(kept) }, { name: 'Never came back', c: 'var(--bad)', v: rows.map(lostPct) }], null, 100) + '</section>' +
+      '<section class="card"><h2>Monthly record</h2><div class="scroll"><table class="tbl"><thead><tr>' + head.map((h) => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+        rows.map((r, i) => cells(MN[i] + (i + 1 === last && +R.asOf.slice(8) < 28 ? ' 1–' + +R.asOf.slice(8) : ''), r, count(r[0]))).join('') + cells(R.year + ' total', tot, '–') + '</tbody></table></div>' +
+        '<span class="note">Each patient is counted once, in the month of their first visit' + (p ? ' with ' + esc(name) : '') + ' this year. January is large because it includes everyone already coming before ' + R.year + '.</span></section>' +
+      '<section class="card"><h2>How to read it</h2><ul class="note"><li><strong>Came back:</strong> two or more arrived visits' + (p ? ' with ' + esc(name) : '') + ' this year.</li>' + (p ? '<li><strong>Stayed with clinic:</strong> one visit with ' + esc(name) + ', then seen by someone else here, or has a future booking.</li><li><strong>Other provider’s patient, not back:</strong> had seen someone else earlier this year, tried ' + esc(name) + ' once, and has not been in since.</li>' : '<li><strong>Booked again:</strong> one visit so far and a future appointment on the books.</li>') + '<li><strong>Too recent:</strong> the one visit was in the last 60 days.</li><li><strong>Never came back:</strong> one visit, no one else since, nothing booked. The names are in the printed contact list, not on this page.</li><li><strong>Kept %:</strong> came back plus stayed, out of everyone first seen more than 60 days ago.</li></ul></section>';
+  }
+
   function vGate() {
     $('nav').classList.add('hidden'); $('years').innerHTML = ''; $('asof').textContent = 'Sign in to continue';
     if (!sb) return `<div class="gate card"><h2>Not connected</h2><p class="muted">This page is missing its connection settings.</p></div>`;
@@ -338,8 +366,8 @@
   }
 
   /* ---------- render + routing ---------- */
-  const VIEWS = { pulse: vPulse, providers: vProviders, review: vReview, 'follow-ups': vFollowups, advisor: vAdvisor, team: vTeam };
-  const route = () => (location.hash.startsWith('#review') ? 'review' : VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pulse');
+  const VIEWS = { pulse: vPulse, providers: vProviders, review: vReview, retention: vRetention, 'follow-ups': vFollowups, advisor: vAdvisor, team: vTeam };
+  const route = () => (location.hash.startsWith('#review') ? 'review' : location.hash.startsWith('#retention') ? 'retention' : VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pulse');
   function render() {
     if (!S.me) { view.innerHTML = vGate(); return; }
     if (S.lock && !S.unlocked && !PREVIEW) { if (!$('lock-form')) view.innerHTML = vLock(); return; }
