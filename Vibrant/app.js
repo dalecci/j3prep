@@ -41,6 +41,8 @@
       const req = await sb.from('vibrant_requests').select('user_id').eq('user_id', S.user.id).maybeSingle();
       S.requested = !!req.data; return false;
     }
+    const lock = await sb.from('vibrant_snapshot').select('data').eq('id', 'lock').maybeSingle();
+    if (lock.error) { toast('Could not check the passcode: ' + lock.error.message, true); S.lock = { salt: '', hash: '' }; } else S.lock = lock.data ? lock.data.data : null;
     const [snap, fu, pb, chat, members, reqs] = await Promise.all([
       sb.from('vibrant_snapshot').select('data,updated_at').eq('id', 'current').maybeSingle(),
       sb.from('vibrant_followups').select('*').order('created_at', { ascending: false }),
@@ -196,6 +198,19 @@
       <button class="btn ghost" type="button" id="signout">Sign out</button>`;
   }
 
+  // Asked on every open, on top of the login. The code itself is never in this file.
+  function vLock() {
+    $('nav').classList.add('hidden'); $('years').innerHTML = ''; $('asof').textContent = 'Locked';
+    return `<form class="gate card" id="lock-form"><h2>Enter passcode</h2>
+        <label class="field">Passcode<input id="lock-code" type="password" inputmode="numeric" autocomplete="off" required autofocus></label>
+        <button class="btn" type="submit">Unlock</button><button class="btn ghost" type="button" id="signout">Sign out</button>
+        <p class="note" id="lock-msg"></p></form>`;
+  }
+  async function sha(text) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
   function vGate() {
     $('nav').classList.add('hidden'); $('years').innerHTML = ''; $('asof').textContent = 'Sign in to continue';
     if (!sb) return `<div class="gate card"><h2>Not connected</h2><p class="muted">This page is missing its connection settings.</p></div>`;
@@ -215,6 +230,7 @@
   const route = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'pulse');
   function render() {
     if (!S.me) { view.innerHTML = vGate(); return; }
+    if (S.lock && !S.unlocked && !PREVIEW) { if (!$('lock-form')) view.innerHTML = vLock(); return; }
     $('nav').classList.remove('hidden');
     if (!S.snapshot) { $('asof').textContent = 'No numbers loaded yet'; view.innerHTML = '<div class="card"><h2>No numbers loaded yet</h2><p class="muted">The clinic numbers have not been loaded into the Command Center.</p></div>'; return; }
     if (!S.year) S.year = S.snapshot.years[S.snapshot.years.length - 1];
@@ -323,6 +339,9 @@
       const row = { body: v, created_by_name: myName() };
       if (PREVIEW) S.playbook.push({ id: 'pb' + Date.now(), created_at: new Date().toISOString(), ...row }); else await run(sb.from('vibrant_playbook').insert(row), 'Added to the playbook.');
       await refresh();
+    } else if (id === 'lock-form') {
+      if (S.lock.hash && (await sha(S.lock.salt + $('lock-code').value.trim())) === S.lock.hash) { S.unlocked = true; render(); }
+      else { $('lock-code').value = ''; $('lock-msg').textContent = 'That passcode is not right.'; }
     } else if (id === 'gate-form') {
       const mode = e.submitter && e.submitter.dataset.mode, email = $('gate-email').value.trim(), password = $('gate-pass').value;
       const res = mode === 'up' ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
