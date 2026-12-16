@@ -38,7 +38,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const demo = {
     login(code) {
       const c = String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
-      if (c === "LEADER") return { token: "leader", role: "leader" };
+      if (c === "LEADER" || (load().leaders || []).some(x => x.code.replace(/-/g, "") === c)) return { token: "leader", role: "leader" };
       const s = load().students.find(x => x.code.replace(/-/g, "") === c && x.active);
       return s ? { token: s.id, role: "student" } : { error: "code" };
     },
@@ -46,7 +46,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
       const d = load(), lead = tok === "leader", me = d.students.find(s => s.id === tok && s.active); if (!lead && !me) return { error: "session" };
       const own = x => lead || x.student_id === tok, g = {};
       d.attempts.filter(own).forEach(a => { const k = a.student_id + a.game + a.diff, b = g[k] || (g[k] = { student_id: a.student_id, game: a.game, diff: a.diff, best: 0, plays: 0, last_at: "" }); b.best = Math.max(b.best, a.score); b.plays++; if (a.created_at > b.last_at) b.last_at = a.created_at; });
-      return structuredClone({ role: lead ? "leader" : "student", settings: d.settings, me: lead ? null : me, students: lead ? d.students : [me], best: Object.values(g),
+      return structuredClone({ role: lead ? "leader" : "student", leaders: lead ? d.leaders || [] : null, settings: d.settings, me: lead ? null : me, students: lead ? d.students : [me], best: Object.values(g),
         attempts: d.attempts.filter(own).sort((a, b) => b.created_at < a.created_at ? -1 : 1), time: d.time.filter(own), progress: d.progress.filter(own), videos: d.videos,
         assignments: d.assignments.filter(a => lead || NG.reaches(a, me)), messages: d.messages.filter(m => lead || m.from_student === tok || (!m.from_student && NG.reaches(m, me))) });
     },
@@ -59,7 +59,10 @@ var NG = globalThis.NG || (globalThis.NG = {});
         else if (action === "progress") upsert(tok, p.key, p.value ?? true);
         else if (action === "message") d.messages.push({ id: uid(), from_student: tok, scope: "leaders", body: p.body, created_at: at });
         else return { error: "action" };
-      } else if (action === "student_save") { if (p.id) Object.assign(d.students.find(s => s.id === p.id), p); else d.students.push({ id: uid(), active: true, code: code(), created_at: at, name: p.name, instrument: p.instrument }); }
+      } else if (action === "leader_save") (d.leaders ||= []).push({ id: uid(), name: p.name, code: code(), created_at: at });
+      else if (action === "leader_code") d.leaders.find(s => s.id === p.id).code = code();
+      else if (action === "leader_delete") d.leaders = d.leaders.filter(s => s.id !== p.id);
+      else if (action === "student_save") { if (p.id) Object.assign(d.students.find(s => s.id === p.id), p); else d.students.push({ id: uid(), active: true, code: code(), created_at: at, name: p.name, instrument: p.instrument }); }
       else if (action === "student_code") d.students.find(s => s.id === p.id).code = code();
       else if (action === "student_delete") { d.students = d.students.filter(s => s.id !== p.id); ["attempts", "time", "progress"].forEach(k => { d[k] = d[k].filter(x => x.student_id !== p.id); }); d.messages = d.messages.filter(m => m.from_student !== p.id); }
       else if (action === "mark") { if (p.value == null) d.progress = d.progress.filter(x => !(x.student_id === p.student_id && x.key === p.key)); else upsert(p.student_id, p.key, p.value); }
