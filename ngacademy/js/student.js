@@ -70,13 +70,12 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const forMe = v => isLead() || !v.instrument || v.instrument === S().me.instrument;
 
   V.lesson = (n, i) => {
-    n = +n; i = +i; const st = NG.mine(); if (n > st.reach) return locked(n); const l = L[n - 1], x = l.lessons[i - 1], vs = S().videos.filter(v => v.level === n && v.lesson === i && forMe(v)), done = st.prog[`lesson:${n}.${i}`], next = i < 3 ? `lesson-${n}-${i + 1}` : `quiz-${n}`;
-    return { html: `<section class="stack"><p class="small"><a href="#level-${n}">Level ${n}, ${l.t}</a></p><h1>${x.t}</h1><p>${x.idea}</p></section>
+    n = +n; i = +i; const st = NG.mine(); if (n > st.reach) return locked(n); const l = L[n - 1], x = l.lessons[i - 1], vs = S().videos.filter(v => v.level === n && v.lesson === i && forMe(v)), done = st.prog[`lesson:${n}.${i}`], next = i < 3 ? `lesson-${n}-${i + 1}` : `quiz-${n}`, k = `${n}.${i}`;
+    return { html: `<section class="stack"><p class="small"><a href="#level-${n}">Level ${n}, ${l.t}</a></p><h1>${x.t}</h1><p>${x.idea}</p><p class="goal"><b>By the end you can:</b> ${NG.MORE[k].goal[0].toLowerCase() + NG.MORE[k].goal.slice(1)}</p><p class="small muted">About 20 minutes with your instrument. Turn your sound on.</p></section>
       <section class="stack"><h2>Watch</h2>${vs.length ? `<div class="vids">${vs.map(vidCard).join("")}</div>` : `<p class="muted">No video here yet.${isLead() ? ` <a href="#videos">Add one</a>` : " You can still do the rest of the lesson."}</p>`}</section>
-      <section class="stack"><h2>Know</h2><ul>${x.pts.map(p => `<li>${p}</li>`).join("")}</ul></section>
-      <section class="hard stack"><h3>Try it</h3><p>${x.try}</p></section>
-      <section class="stack"><h2>Practice</h2>${gameLinks(l.games)}</section>
-      <p class="row">${done || isLead() ? (done ? `<span class="chip good">Lesson done</span>` : "") + link(next, i < 3 ? "Next lesson" : "Take the quiz") : `<button class="btn" data-act="lessonDone" data-key="lesson:${n}.${i}" data-next="${next}">I did this lesson</button>`}</p>` };
+      ${NG.lessonHTML(k, x, isLead() ? null : S().me.instrument)}
+      <section class="stack"><h2>Play the games</h2>${gameLinks(l.games)}</section>
+      <p class="row">${done || isLead() ? (done ? `<span class="chip good">Lesson done</span>` : "") + link(next, i < 3 ? "Next lesson" : "Take the quiz") : `<button class="btn" data-act="lessonDone" data-key="lesson:${n}.${i}" data-next="${next}">I did this lesson</button>`}</p>`, mount: root => NG.lessonMount(root, k) };
   };
 
   V.practice = () => {
