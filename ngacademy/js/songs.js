@@ -143,6 +143,26 @@ var NG = globalThis.NG || (globalThis.NG = {});
     return { score, stars: [30, 50, 70, 85, 95].filter(x => score >= x).length, perfect: count("Perfect"), great: count("Great"), good: count("Good"), missed, wrong, hits: hit.length, total: notes.length, errs: hit.map(x => x.ms), lean, sections, changes, pieces, worst, tip };
   }
 
-  Object.assign(NG, { SONGS, allSongs, parseChart, parseChord: chord, compileSong: compile, guitarShape, shapeMidi, keysMidi, bassMidi, HI: INST, judgeTap: judge, HWIN: WIN, highwayReport,
+  // What went wrong in each bar, in words. notes: [{ t, lane, ms, pts, change, from, to, early }], wrongs: [{ t, lane }], both in song beats.
+  function barReport(S, notes, wrongs, inst) {
+    const M = S.meter, drums = inst === "drums", what = { guitar: "strum", bass: "note", keys: "chord" }[inst], list = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+    const beat = t => { const b = t - Math.floor(t / M + 1e-6) * M, w = Math.floor(b + 1e-6) + 1; return b % 1 > 0.1 ? `the "and" of ${w}` : String(w); }, on = ts => { const b = [...new Set(ts.map(beat))], plain = b.filter(x => !x.startsWith("the")), off = b.filter(x => x.startsWith("the")); return list([...(plain.length ? [`beat${plain.length > 1 ? "s" : ""} ${list(plain)}`] : []), ...off]); };
+    const out = [];
+    S.sections.forEach(s => { for (let t = s.t, k = 1; t < s.end; t += M, k++) {
+      const inBar = x => x.t >= t - 1e-6 && x.t < t + M - 1e-6, ns = notes.filter(inBar), ws = wrongs.filter(inBar); if (!ns.length) continue;
+      const miss = ns.filter(n => n.ms === null), hit = ns.filter(n => n.ms !== null), say = [], chords = S.chords.filter(inBar).map(c => NG.show(c.name)), held = S.chords.filter(c => c.t <= t).pop();
+      if (miss.length === ns.length) say.push(ns.length === 1 ? (ns[0].from && ns[0].from !== ns[0].to ? `Missed the change from ${ns[0].from} to ${ns[0].to}.` : drums ? `Missed the ${S.lanes[ns[0].lane].label.toLowerCase()} on ${on([ns[0].t])}.` : `Missed the ${what} on ${on([ns[0].t])}.`) : `Missed all ${ns.length} notes.`);
+      else if (drums) S.lanes.forEach((l, i) => { const m = miss.filter(n => n.lane === i); if (m.length) say.push(`Missed the ${l.label.toLowerCase()} on ${on(m.map(n => n.t))}.`); });
+      else { miss.filter(n => n.from && n.from !== n.to).forEach(n => say.push(`Missed the change from ${n.from} to ${n.to} on ${on([n.t])}.`)); const m = miss.filter(n => !(n.from && n.from !== n.to)); if (m.length) say.push(`Missed the ${what}${m.length > 1 ? "s" : ""} on ${on(m.map(n => n.t))}.`); }
+      const swaps = new Set(); let extra = 0; ws.forEach(w => { const near = notes.filter(n => Math.abs(n.t - w.t) <= 0.5).sort((a, b) => Math.abs(a.t - w.t) - Math.abs(b.t - w.t))[0]; if (near && near.ms === null && near.lane !== w.lane) swaps.add(`Hit ${S.lanes[w.lane].label} when it was ${S.lanes[near.lane].label}.`); else extra++; });
+      say.push(...swaps); if (extra) say.push(`${extra} extra ${extra === 1 ? "press" : "presses"}.`);
+      const lean = NG.median(hit.map(n => n.ms)); if (hit.length && Math.abs(lean) > 35) say.push(`${Math.round(Math.abs(lean))} ms ${lean < 0 ? "early" : "late"}.`);
+      const cut = hit.filter(n => n.early); if (cut.length) say.push(`Let go of ${list([...new Set(cut.map(n => n.to || S.lanes[n.lane].label))])} too soon.`);
+      out.push({ section: s.name, bar: k, t, end: t + M, level: s.level, chords: chords.length ? chords : [NG.show(held.name)], pts: NG.clamp(Math.round((ns.reduce((a, n) => a + n.pts, 0) - ws.length * 25) / ns.length), 0, 100), missed: miss.length, total: ns.length, say });
+    } });
+    return out;
+  }
+
+  Object.assign(NG, { barReport, SONGS, allSongs, parseChart, parseChord: chord, compileSong: compile, guitarShape, shapeMidi, keysMidi, bassMidi, HI: INST, judgeTap: judge, HWIN: WIN, highwayReport,
     heroDiff: (n, inst, lv) => n * 100 + INST.indexOf(inst) * 10 + lv });
 })();

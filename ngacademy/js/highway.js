@@ -67,10 +67,10 @@
     const pump = setInterval(() => { if (A.ctx.state !== "running") return; const T = A.now() - t0 + 0.4; while (ei < ev.length && ev[ei].s < T) { ev[ei].f(Math.max(A.now() + 0.005, t0 + ev[ei].s)); ei++; } }, 60); r.cleanup(() => clearInterval(pump));
 
     // play
-    let streak = 0, best = 0, wrong = 0, judged = 0, pts = 0, next = 0, over = false, raf, paused = false, shake = 0; const sparks = [], pops = [], flash = Array(L).fill(0), down = Array(L).fill(0), hold = Array(L).fill(null), end = sec(to);
+    const full = !!o.full, wrongs = []; let streak = 0, best = 0, wrong = 0, judged = 0, pts = 0, next = 0, over = false, raf, paused = false, shake = 0; const sparks = [], pops = [], flash = Array(L).fill(0), down = Array(L).fill(0), hold = Array(L).fill(null), end = sec(to);
     const mult = () => streak >= 30 ? 4 : streak >= 20 ? 3 : streak >= 10 ? 2 : 1, big = $("#big"); let bigT = 0;
     const shout = (t, c = "") => { big.textContent = t; big.className = "hwbig " + c; void big.offsetWidth; big.classList.add("go"); bigT = performance.now(); };
-    const broke = () => { if (streak >= 10) shout("Streak lost", "bad"); streak = 0; B.set(B.lift, 0, 0.2); };
+    const broke = () => { if (full) { streak = 0; return; } if (streak >= 10) shout("Streak lost", "bad"); streak = 0; B.set(B.lift, 0, 0.2); };
     const score = () => { $("#hc").textContent = streak ? `${streak}` : ""; $("#hm").textContent = streak ? (mult() > 1 ? `×${mult()} streak` : "streak") : ""; box.dataset.x = mult(); };
     const hud = () => { if (judged) $("#hs").textContent = `${curSec}, ${Math.round(NG.clamp((pts - wrong * 25) / judged, 0, 100))}`; };
     let curSec = sect(from).name, curCh = -1; $("#hs").textContent = curSec;
@@ -78,15 +78,15 @@
       const [w, p] = NG.judgeTap(ms); n.ms = ms; n.pts = n.d ? p * 0.7 : p; pts += n.pts; judged++; streak++; best = Math.max(best, streak); B.set(B.part, 1, 0.005); flash[n.lane] = 1;
       if (n.d) hold[n.lane] = n; pops.push({ lane: n.lane, t: performance.now(), w, c: p === 100 ? "#5dffb0" : p === 85 ? "#4fe3ff" : "#ffc46b" });
       if (!calm()) for (let i = 0; i < (p === 100 ? 14 : 7); i++) sparks.push({ lane: n.lane, x: 0, y: 0, vx: (Math.random() - 0.5) * 320, vy: -120 - Math.random() * 300, life: 1 });
-      if ([10, 20, 30].includes(streak)) { shout(`×${mult()}`, "up"); B.set(B.lift, [0, 0, 0.35, 0.6, 0.85][mult()], 0.4); } else if (streak % 50 === 0) shout(`${streak} in a row`, "up"); score(); hud();
+      if (full) { /* the band stays full, with no interruptions */ } else if ([10, 20, 30].includes(streak)) { shout(`×${mult()}`, "up"); B.set(B.lift, [0, 0, 0.35, 0.6, 0.85][mult()], 0.4); } else if (streak % 50 === 0) shout(`${streak} in a row`, "up"); score(); hud();
     }
     function press(lane, t) {
       if (over || paused || o.auto) return; down[lane] = 1; let hit = null;
       for (const n of notes) { if (n.s - t > NG.HWIN) break; if (n.ms === undefined && n.lane === lane && Math.abs(n.s - t) <= NG.HWIN && (!hit || Math.abs(n.s - t) < Math.abs(hit.s - t))) hit = n; }
       if (hit) return land(hit, (t - hit.s) * 1000);
-      if (t < -0.2 || t > end) return; wrong++; broke(); score(); hud(); flash[lane] = -1; A.wood(B.fx, A.now(), 0.18); B.set(B.part, 0.15);
+      if (t < -0.2 || t > end) return; wrong++; wrongs.push({ t: from + t / spb, lane }); broke(); score(); hud(); flash[lane] = -1; if (!full) { A.wood(B.fx, A.now(), 0.18); B.set(B.part, 0.15); }
     }
-    function lift(lane, t) { down[lane] = 0; const n = hold[lane]; if (!n) return; hold[lane] = null; const k = NG.clamp((t - n.s) / Math.max(0.1, n.d - 0.15), 0, 1), v = (n.pts / 0.7) * 0.3 * k; n.pts += v; pts += v; hud(); if (k < 0.8 && !o.auto) B.set(B.part, 0.3, 0.05); }
+    function lift(lane, t) { down[lane] = 0; const n = hold[lane]; if (!n) return; hold[lane] = null; const k = NG.clamp((t - n.s) / Math.max(0.1, n.d - 0.15), 0, 1), v = (n.pts / 0.7) * 0.3 * k; n.pts += v; pts += v; hud(); if (k < 0.8 && !o.auto) { n.early = true; if (!full) B.set(B.part, 0.3, 0.05); } }
 
     // input: many fingers at once, or the keyboard
     const roadW = () => Math.min(W * 0.96, 620), hitY = () => H - Math.max(96, H * 0.15), tapT = e => A.tapTime(e) - t0, ptr = new Map();
@@ -117,13 +117,13 @@
       // rules
       if (!paused) {
         if (o.auto) notes.forEach(n => { if (n.ms === undefined && T >= n.s) { land(n, 0); down[n.lane] = 1; if (!n.d) setTimeout(() => { down[n.lane] = 0; }, 90); } });
-        while (next < notes.length && (notes[next].ms !== undefined || T - notes[next].s > NG.HWIN + 0.03)) { const n = notes[next++]; if (n.ms === undefined) { n.ms = null; judged++; broke(); score(); hud(); B.set(B.part, 0.12); } }
+        while (next < notes.length && (notes[next].ms !== undefined || T - notes[next].s > NG.HWIN + 0.03)) { const n = notes[next++]; if (n.ms === undefined) { n.ms = null; judged++; broke(); score(); hud(); if (!full) B.set(B.part, 0.12); } }
         hold.forEach((n, i) => { if (n && T >= n.s + n.d) lift(i, T); });
         const s = sect(beat).name; if (s !== curSec && T > 0 && T < end) { curSec = s; $("#hs").textContent = s; hud(); shout(s, "sec"); }
         if (T < -0.05) { const k = Math.ceil(-T / spb - 0.05); if (k >= 1 && k <= M && k !== frame.k) { frame.k = k; shout(String(M - k + 1)); } }
         if ($("#cn")) { let i = -1; for (let k = 0; k < chords.length && chords[k].t <= beat + 0.02; k++) i = k; if (i !== curCh || !$("#cx").dataset.ok) { curCh = i; const c = chords[Math.max(0, i)], nx = chords.slice(Math.max(0, i) + 1).find(y => y.name !== c.name), nm = y => y ? NG.show(o.inst === "bass" ? y.bass || y.root : y.name) : "End"; $("#cn").textContent = nm(c); $("#cnp").innerHTML = picture(o.inst, c); $("#cx").textContent = nm(nx); $("#cxp").innerHTML = picture(o.inst, nx); $("#cx").dataset.ok = 1; } }
         $("#hb").style.width = NG.clamp(T / end * 100, 0, 100) + "%";
-        if (!over && T > end + 0.9) { over = true; setTimeout(() => { if (r.dead) return; r.stop(); done({ notes, wrong, best, S }); }, 300); }
+        if (!over && T > end + 0.9) { over = true; setTimeout(() => { if (r.dead) return; r.stop(); done({ notes, wrong, wrongs, best, S }); }, 300); }
       }
       // stage lights
       g.globalCompositeOperation = "source-over"; g.fillStyle = "#050716"; g.fillRect(0, 0, W, H); g.globalCompositeOperation = "lighter";
@@ -160,7 +160,7 @@
     const hex = a => Math.round(NG.clamp(a, 0, 1) * 255).toString(16).padStart(2, "0");
     function rr(x, y, w, h, q) { q = Math.min(q, w / 2, h / 2); g.beginPath(); g.moveTo(x + q, y); g.arcTo(x + w, y, x + w, y + h, q); g.arcTo(x + w, y + h, x, y + h, q); g.arcTo(x, y + h, x, y, q); g.arcTo(x, y, x + w, y, q); g.closePath(); }
     function text(t, x, y, px, max, wt, body) { g.font = `${wt} ${px}px ${body ? "Figtree" : "Unbounded"}, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(t, x, y, max); }
-    score(); frame(); return r.stop;
+    if (full) B.set(B.lift, 0.5, 0.4); score(); frame(); return r.stop;
   }
 
   // ---------- results ----------
@@ -171,7 +171,7 @@
   const SK = "ng-highway", diffOf = (s, o) => NG.heroDiff(s.n, o.inst, o.level);
   NG.highwayView = () => {
     const st = () => NG.store.state, lead = st().role === "leader", songs = NG.allSongs(st().settings), mine = st().me && { Guitar: "guitar", Keys: "keys", Bass: "bass", Drums: "drums" }[st().me.instrument];
-    const sel = { inst: mine || "guitar", level: 0, speed: 1, n: songs[0].n, key: null, ...NG.local.get(SK, {}) }; if (!songs.some(s => s.n === sel.n)) sel.n = songs[0].n;
+    const sel = { mode: 1, inst: mine || "guitar", level: 0, speed: 1, n: songs[0].n, key: null, ...NG.local.get(SK, {}) }; if (!songs.some(s => s.n === sel.n)) sel.n = songs[0].n;
     const bestOf = d => (NG.mine().best.find(b => b.game === "highway" && b.diff === d) || {}).best;
     return { html: `<section class="stack intro"><p class="small"><a href="#practice">All practice</a></p><h1>Highway</h1><p>Chords come down the road in time with the song. Hit the right one as it reaches the line.</p></section><section id="stage"></section>`, mount(root) {
       const stage = root.querySelector("#stage"); let stop = null, gone = false; const song = () => songs.find(s => s.n === sel.n), save = () => NG.local.put(SK, sel);
@@ -179,29 +179,34 @@
       function menu() {
         root.classList.remove("playing", "scored"); const s = song(), key = sel.key || s.key, c = NG.compileSong(s, sel.inst, key), hard = ["", "Easy", "Medium", "Hard"], top = x => { const b = NG.HI.flatMap(i => [0, 1].map(l => bestOf(NG.heroDiff(x.n, i, l)))).filter(v => v != null); return b.length ? Math.max(...b) : null; };
         stage.innerHTML = `<section class="stack"><h2>Pick a song</h2><div class="songs">${songs.map(x => `<button type="button" data-song="${x.n}" aria-pressed="${x.n === sel.n}"><b>${esc(x.title)}</b><span class="small muted">${esc(x.by || "Added by your leaders")}</span><span class="small">${x.hard ? hard[x.hard] + ", " : ""}${x.bpm} BPM, ${x.meter}/4${top(x) != null ? `, <strong>best ${top(x)}</strong>` : ""}</span></button>`).join("")}</div>${lead ? `<p><a class="btn ghost" href="#songs">Add your own songs</a></p>` : ""}</section>
+          <section class="stack"><h2>Pick a mode</h2>${seg("mode", [[1, "Full song", "Plays to the end no matter what, then shows the parts you missed"], [0, "Streak game", "Your part cuts out when you miss. Build a streak to make the band bigger"]], sel.mode)}</section>
           <section class="stack"><h2>Pick your part</h2>${seg("inst", [["guitar", "Guitar", "Strum the chords"], ["keys", "Keys", "Press and hold"], ["bass", "Bass", "Play the roots"], ["drums", "Drums", "Hold it all together"]], sel.inst)}${seg("level", [[0, "Level 1", "Names and shapes showing"], [1, "Level 2", "From memory: numbers only, and the notes fade out"]], sel.level)}</section>
           <section class="two"><div class="stack"><h2>Speed and key</h2>${seg("speed", [[1, "Full speed"], [0.7, "Slow"]], sel.speed)}<div><label for="hk">Key</label><select id="hk">${["C", "D", "Eb", "E", "F", "G", "Ab", "A", "Bb", "B"].concat(["C", "D", "Eb", "E", "F", "G", "Ab", "A", "Bb", "B"].includes(s.key) ? [] : [s.key]).map(k => `<option value="${k}" ${k === key ? "selected" : ""}>${NG.show(k)}${k === s.key ? " (song key)" : ""}</option>`).join("")}</select></div></div>
           <div class="stack"><h2>The chords</h2><div class="chartlist">${c.sections.map(x => `<div><b>${esc(x.name)}</b><span>${c.chords.filter(y => y.t >= x.t - 0.5 && y.t < x.end - 0.5).map(y => NG.show(y.name)).filter((y, i, a) => y !== a[i - 1]).join("  ")}</span></div>`).join("")}</div></div></section>
           <div class="row"><button type="button" class="btn lg" id="go">Play</button><button type="button" class="btn ghost" id="watch">Watch it played</button></div>
-          <section class="stack"><h2>How to play</h2><ol class="how"><li>Each lane is a chord. Tap the pad at the bottom when the note reaches it, or use the keys A, S, D and so on.</li><li>${{ guitar: "Big notes are chord changes. Small ones are the strums in between, so stay in the same lane.", keys: "Notes with a tail are held. Keep your finger down until the tail runs out.", bass: "You're playing the lowest note of each chord. Lock in with the kick drum.", drums: "Notes side by side are played together. Use two fingers or two hands." }[sel.inst]}</li><li>Miss a note and your part drops out of the band. Land 10 in a row and the band gets bigger.</li></ol><p class="small muted">Headphones add a delay. <a href="#calibrate">Set up tapping</a> once on each device. Slow speed is for practice and isn't saved.</p></section>`;
+          <section class="stack"><h2>How to play</h2><ol class="how"><li>Each lane is a chord. Tap the pad at the bottom when the note reaches it, or use the keys A, S, D and so on.</li><li>${{ guitar: "Big notes are chord changes. Small ones are the strums in between, so stay in the same lane.", keys: "Notes with a tail are held. Keep your finger down until the tail runs out.", bass: "You're playing the lowest note of each chord. Lock in with the kick drum.", drums: "Notes side by side are played together. Use two fingers or two hands." }[sel.inst]}</li><li>${sel.mode ? "If you get lost, keep going. The song never stops, and you'll see every part you missed at the end." : "Miss a note and your part drops out of the band. Land 10 in a row and the band gets bigger."}</li></ol><p class="small muted">Headphones add a delay. <a href="#calibrate">Set up tapping</a> once on each device. Slow speed is for practice and isn't saved.</p></section>`;
         stage.querySelectorAll("[data-song]").forEach(b => b.onclick = () => { sel.n = +b.dataset.song; sel.key = null; save(); redraw(); }); stage.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { const k = b.dataset.k; sel[k] = k === "inst" ? b.dataset.v : +b.dataset.v; save(); redraw(`[data-k="${k}"][data-v="${b.dataset.v}"]`); });
         stage.querySelector("#hk").onchange = e => { sel.key = e.target.value; save(); redraw("#hk"); }; stage.querySelector("#go").onclick = () => start({}); stage.querySelector("#watch").onclick = () => start({ auto: true });
       }
       const redraw = f => { const y = scrollY; menu(); scrollTo(0, y); const e = f ? stage.querySelector(f) : stage.querySelector(`[data-song="${sel.n}"]`); if (e) e.focus({ preventScroll: true }); };
       async function start(x) {
-        if (stop) stop(); stop = null; try { await A.ready(); } catch (e) {} if (gone) return; const s = song(), o = { song: s, inst: sel.inst, level: sel.level, speed: sel.speed, key: sel.key || s.key, ...x };
+        if (stop) stop(); stop = null; try { await A.ready(); } catch (e) {} if (gone) return; const s = song(), o = { song: s, inst: sel.inst, level: sel.level, speed: sel.speed, full: !!sel.mode, key: sel.key || s.key, ...x };
         NG.playing = true; root.classList.remove("scored"); root.classList.add("playing"); stop = play(stage, o, res => { NG.playing = false; stop = null; if (gone) return; if (res && res.again) return start(x); if (!res || o.auto) return menu(); finish(o, res); });
       }
       function finish(o, res) {
         root.classList.remove("playing"); root.classList.add("scored"); scrollTo(0, 0);
         const names = res.S.lanes.map(l => l.label), R = NG.highwayReport(res.notes.map(n => ({ ms: n.ms ?? null, pts: n.pts, from: n.from, to: n.to, section: n.sec, lane: n.lane })), res.wrong, { drums: o.inst === "drums", lanes: names, level2: o.level === 1 });
+        const all = NG.barReport(res.S, res.notes.map(n => ({ ...n, ms: n.ms ?? null })), res.wrongs, o.inst), weak = all.filter(b => b.pts < 80 && b.say.length).sort((a, b) => a.pts - b.pts).slice(0, 6).sort((a, b) => a.t - b.t);
+        const drill = b => ({ section: { name: `${b.section}, bar ${b.bar}`, t: Math.max(0, b.t - res.S.meter), end: b.end, level: b.level }, speed: 0.7 }), secs = [...new Set(all.map(b => b.section))];
         const d = diffOf(o.song, o), keep = o.speed === 1 && !o.section && !lead, before = keep ? bestOf(d) : null, pb = before != null && R.score > before, ws = !o.section && res.S.sections.length > 1 && R.worst.pts < 90 ? res.S.sections.find(s => s.name === R.worst.k) : null, tile = (n, t, c) => `<div class="tile ${c}"><b>${n}</b><span>${t}</span></div>`;
         stage.innerHTML = `<div class="result ${pb ? "pb" : ""}" role="status">${NG.ring(R.score)}<div class="stack">${starRow(R.stars)}<p class="gbig">${!keep ? o.section ? `${esc(o.section.name)} practiced` : lead ? "Nice playing" : "Good practice run" : before == null ? "First score on this one" : pb ? `New best. You beat ${before} by ${R.score - before}` : R.score === before ? "You matched your best" : `${before - R.score + 1} more to beat your best of ${before}`}</p><p>${esc(o.song.title)}, ${INAME[o.inst].toLowerCase()}, ${LV[o.level]}. Longest streak: ${res.best}.</p></div></div>
           <div class="hard stack"><h3>Work on this next</h3><p>${esc(R.tip)}</p></div><div class="row"><button type="button" class="btn" id="again">Play again</button>${ws ? `<button type="button" class="btn ghost" id="fix">Practice ${esc(ws.name)} slowly</button>` : ""}<button type="button" class="btn ghost" id="menu">Songs and parts</button></div>
+          <section class="stack"><h2>Parts to fix</h2>${weak.length ? `<div class="list">${weak.map(b => `<div class="item"><span class="grow"><b>${esc(b.section)}, bar ${b.bar}</b> <span class="muted">${esc(b.chords.join(", "))}</span><span class="fixes">${esc(b.say.join(" "))}</span></span><button type="button" class="btn sm ghost" data-bar="${all.indexOf(b)}" aria-label="Practice ${esc(b.section)}, bar ${b.bar}">Practice</button></div>`).join("")}</div>` : `<p>${R.missed ? "Only a few small slips. No bar needs its own practice." : "You didn't miss a single note."}</p>`}</section>
+          <section class="stack"><h2>The whole song, bar by bar</h2>${secs.map(n => `<div class="stack tight2"><h3>${esc(n)}</h3><div class="barmap">${all.map((b, i) => b.section !== n ? "" : `<button type="button" data-bar="${i}" class="${b.pts >= 80 ? "ok" : b.pts >= 50 ? "mid" : "low"}" aria-label="Bar ${b.bar}, ${esc(b.chords.join(", "))}, ${b.pts} out of 100. Practice it"><span>${esc(b.chords.join(" "))}</span><b>${b.pts}</b></button>`).join("")}</div></div>`).join("")}<p class="small muted">Each box is one bar, scored out of 100. Tap one to practice it slowly, starting a bar earlier.</p></section>
           <section class="stack"><h2>Your notes</h2><div class="tiles">${tile(R.perfect, "Perfect", "ok")}${tile(R.great, "Great", "near")}${tile(R.good, "Good", "late")}${tile(R.missed, "Missed", "miss")}${tile(R.wrong, "Wrong press", "miss")}</div>${R.hits ? NG.timingMeter(R.errs) : ""}</section>
           <section class="two"><div class="stack"><h2>Section by section</h2>${bars(R.sections)}</div>${R.pieces.length ? `<div class="stack"><h2>Drum by drum</h2>${bars(R.pieces, 1)}</div>` : R.changes.length ? `<div class="stack"><h2>Your hardest changes</h2>${bars(R.changes.slice(0, 5), 1)}</div>` : ""}</section>
           <p class="small muted">Perfect is within 35 ms and earns 100. Great is within 70 ms and earns 85. Good earns 60. ${o.inst === "keys" ? "On held notes, 30% of the points come from holding to the end. " : ""}Each wrong press costs a quarter of a note.${keep ? "" : lead ? " Leader scores aren't saved." : " Slow and section practice isn't saved."}</p>`;
-        stage.querySelector("#again").onclick = () => start(o.section ? { section: o.section, speed: o.speed } : {}); if (ws) stage.querySelector("#fix").onclick = () => start({ section: ws, speed: 0.7 }); stage.querySelector("#menu").onclick = menu; stage.querySelector("#again").focus({ preventScroll: true });
+        stage.querySelectorAll("[data-bar]").forEach(b => b.onclick = () => start(drill(all[+b.dataset.bar]))); stage.querySelector("#again").onclick = () => start(o.section ? { section: o.section, speed: o.speed } : {}); if (ws) stage.querySelector("#fix").onclick = () => start({ section: ws, speed: 0.7 }); stage.querySelector("#menu").onclick = menu; stage.querySelector("#again").focus({ preventScroll: true });
         if (keep) NG.saveScore("highway", d, { score: R.score, detail: `${o.song.title}, ${INAME[o.inst].toLowerCase()}. ${R.hits} of ${R.total} notes, streak ${res.best}` });
       }
       menu(); return () => { gone = true; NG.playing = false; root.classList.remove("playing"); if (stop) stop(); };
