@@ -49,8 +49,10 @@ var NG = globalThis.NG || (globalThis.NG = {});
   };
 
   const locked = n => ({ html: `<section class="stack"><h1>Level ${n} is locked</h1><p>It opens when the team gets there, or when you pass the level before it.</p><p>${link("path", "Back to the path")}</p></section>` });
+  // Tile art: a row of light bars, different for every game.
+  NG.art = k => { let h = 7; for (const c of k) h = (h * 31 + c.charCodeAt(0)) % 9973; return `<svg class="art" viewBox="0 0 192 48" preserveAspectRatio="none" aria-hidden="true">${Array.from({ length: 24 }, (_, i) => { h = (h * 137 + 41) % 9973; const y = 6 + (h % 40) * (0.4 + 0.6 * Math.sin((i + 1) / 25 * Math.PI)); return `<rect x="${i * 8 + 1.5}" y="${(24 - y / 2).toFixed(1)}" width="5" height="${y.toFixed(1)}" rx="2.5"/>`; }).join("")}</svg>`; };
   const gameLinks = gs => `<div class="games">${gs.map(g => g === "jam" ? `<a href="#jam"><b>Jam Loops</b><span class="small muted">Improvise over a loop in any key.</span></a>` : gameTile(g)).join("")}</div>`;
-  const gameTile = g => { const x = NG.GAMES[g], b = topOf(NG.mine(), g); return `<a href="#game-${g}"><b>${x.name}</b><span class="small muted">${x.d}</span><span class="small"><strong>${b === null ? "Not played yet" : `Your best: ${b}`}</strong></span></a>`; };
+  const gameTile = g => { const x = NG.GAMES[g], b = topOf(NG.mine(), g); return `<a href="#game-${g}" data-cat="${x.cat}">${NG.art(g)}<b>${x.name}</b><span class="small muted">${x.d}</span><span class="small"><strong>${b === null ? "Not played yet" : `Your best: ${b}`}</strong></span></a>`; };
 
   V.level = n => {
     n = +n; const st = NG.mine(); if (n > st.reach) return locked(n); const l = L[n - 1], v = st.levels[n - 1], R = st.rules, inst = S().me ? S().me.instrument : "Vocals", today = NG.dayOf(new Date());
@@ -88,21 +90,34 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const scoresFor = (sid, g, d) => S().attempts.filter(a => a.student_id === sid && a.game === g && a.diff === d).slice(0, 15).reverse().map(a => a.score);
 
   // Shared by games and quizzes: start screen, run, result against your own best, save.
-  function playable({ game, diffs, title, intro, run, back, note }) {
-    return { html: `<section class="stack"><p class="small"><a href="#${back[0]}">${back[1]}</a></p><h1>${title}</h1><p>${intro}</p>${note || ""}</section><section id="stage"></section>`, mount(root) {
+  const ring = n => `<div class="ring"><svg viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="70"/><circle class="v" cx="80" cy="80" r="70" pathLength="100" stroke-dasharray="${n} 100"/></svg><div class="score">${n}</div></div>`;
+  const grade = n => n >= 90 ? "Locked in" : n >= 75 ? "Tight" : n >= 55 ? "Getting there" : n >= 30 ? "Warming up" : "Give it another go";
+  function playable({ game, diffs, title, intro, run, back, note, g = {} }) {
+    return { html: `<section class="stack intro"><p class="small"><a href="#${back[0]}">${back[1]}</a></p><h1>${title}</h1><p>${intro}</p>${note || ""}</section><section id="stage"></section>`, mount(root) {
       const stage = root.querySelector("#stage"); let stop = null, gone = false;
-      const start = async d => { try { await NG.A.ready(); } catch (e) {} if (gone) return; stage.innerHTML = ""; NG.playing = true; stop = run(stage, d, r => { NG.playing = false; stop = null; if (!gone) finish(d, r); }); };
-      const menu = () => { const st = NG.mine(); stage.innerHTML = `<div class="diffs">${diffs.map(([d, label]) => { const b = bestOf(st, game, d); return `<button type="button" data-d="${d}"><span><b>${label}</b></span><span class="${b == null ? "muted" : ""}">${b == null ? "Start" : "Best " + b}</span></button>`; }).join("")}</div>`; stage.querySelectorAll("button").forEach(b => b.onclick = () => start(+b.dataset.d)); };
-      const finish = (d, r) => {
-        const before = bestOf(NG.mine(), game, d), hist = S().me ? scoresFor(S().me.id, game, d) : [], pb = before == null || r.score > before, label = diffs.find(x => x[0] === d)[1];
-        stage.innerHTML = `<div class="stack" role="status"><div class="score">${r.score}</div><p class="gbig">${before == null ? "First score on the board" : pb ? `New best. You beat ${before} by ${r.score - before}` : r.score === before ? "You matched your best" : `${before - r.score + 1} more to beat your best of ${before}`}</p><p>${esc(r.detail)}</p></div>${spark([...hist, r.score])}<div class="row"><button type="button" class="btn" id="again">Play again</button><button type="button" class="btn ghost" id="other">${diffs.length > 1 ? "Change difficulty" : "Done"}</button></div><p class="small muted">${label}${isLead() ? ". Leader scores aren't saved." : ""}</p>`;
-        stage.querySelector("#again").onclick = () => start(d); stage.querySelector("#other").onclick = () => diffs.length > 1 ? menu() : (location.hash = back[0]); stage.querySelector("#again").focus();
-        if (!isLead()) NG.saveScore(game, d, r);
+      const halt = () => { if (stop) stop(); stop = null; };
+      const start = async d => { halt(); try { await NG.A.ready(); } catch (e) {} if (gone) return; stage.innerHTML = ""; NG.playing = true; root.classList.remove("scored"); root.classList.add("playing"); scrollTo(0, 0); stop = run(stage, d, r => { NG.playing = false; stop = null; if (!gone) finish(d, r); }); };
+      const btn = ([d, label]) => { const b = bestOf(NG.mine(), game, d); return `<button type="button" data-d="${d}"><span><b>${label}</b></span><span class="${b == null ? "muted" : "best"}">${b == null ? "Start" : "Best " + b}</span></button>`; };
+      const menu = () => {
+        root.classList.remove("playing", "scored");
+        stage.innerHTML = g.two ? `<section class="stack"><h2>How to play</h2><ol class="how">${g.how.map(x => `<li>${x}</li>`).join("")}</ol><div class="sheet" id="ex"></div><div class="row"><button type="button" class="btn ghost" id="hear">Hear an example</button></div><p class="small muted">${g.read}</p><p class="small muted">${g.why}</p></section>
+          <div class="two levels"><section class="panel stack"><div><p class="lv">Level 1</p><h2>With the chart</h2></div><p class="small muted">See the notes, the count and a moving line while you tap.</p><div class="diffs">${g.diffs.map((x, i) => btn([10 + i, x])).join("")}</div></section><section class="panel stack"><div><p class="lv">Level 2</p><h2>Ears only</h2></div><p class="small muted">No chart and no count. It's worth more on your card.</p><div class="diffs">${g.diffs.map((x, i) => btn([i, x])).join("")}</div></section></div>
+          <p class="small muted">Scoring: a tap within 15 ms of the beat earns 100. It loses about 7 points for every 10 ms after that. A missed note earns 0.</p>` : `<div class="diffs">${diffs.map(btn).join("")}</div>`;
+        stage.querySelectorAll("[data-d]").forEach(b => b.onclick = () => start(+b.dataset.d));
+        if (g.two) { const play = NG.gameExample(game, stage.querySelector("#ex")); stage.querySelector("#hear").onclick = async () => { halt(); await NG.A.ready(); if (!gone && !NG.playing) stop = play(); }; }
       };
-      menu(); return () => { gone = true; NG.playing = false; if (stop) stop(); };
+      const finish = (d, r) => {
+        root.classList.remove("playing"); root.classList.add("scored"); scrollTo(0, 0);
+        const before = bestOf(NG.mine(), game, d), hist = S().me ? scoresFor(S().me.id, game, d) : [], pb = before == null || r.score > before, label = diffs.find(x => x[0] === d)[1], up = g.two && d >= 10 && r.score >= 80;
+        stage.innerHTML = `<div class="result ${pb && before != null ? "pb" : ""}" role="status">${ring(r.score)}<div class="stack"><p class="lv">${grade(r.score)}</p><p class="gbig">${before == null ? "First score on the board" : pb ? `New best. You beat ${before} by ${r.score - before}` : r.score === before ? "You matched your best" : `${before - r.score + 1} more to beat your best of ${before}`}</p><p>${esc(r.good || r.detail)}</p></div></div>${r.tip ? `<div class="hard stack"><h3>Work on this next</h3><p>${esc(r.tip)}</p>${r.setup ? `<p class="small"><a href="#calibrate">Set up tapping</a></p>` : ""}</div>` : ""}<div class="row"><button type="button" class="btn" id="again">Play again</button>${up ? `<button type="button" class="btn ghost" id="up">Try it ears only</button>` : ""}<button type="button" class="btn ghost" id="other">${diffs.length > 1 ? g.two ? "Change level" : "Change difficulty" : "Done"}</button></div>${r.report || ""}${hist.length ? `<section class="stack"><h2>Your last scores</h2>${spark([...hist, r.score])}</section>` : ""}<p class="small muted">${label}${isLead() ? ". Leader scores aren't saved." : ""}</p>`;
+        if (r.mount) r.mount(stage);
+        stage.querySelector("#again").onclick = () => start(d); if (up) stage.querySelector("#up").onclick = () => start(d - 10); stage.querySelector("#other").onclick = () => diffs.length > 1 ? menu() : (location.hash = back[0]); stage.querySelector("#again").focus({ preventScroll: true });
+        if (!isLead()) NG.saveScore(game, d, { score: r.score, detail: r.detail });
+      };
+      menu(); return () => { gone = true; NG.playing = false; root.classList.remove("playing"); halt(); };
     } };
   }
-  V.game = k => { const g = NG.GAMES[k]; if (!g) return V.practice(); return playable({ game: k, title: g.name, intro: g.d, diffs: g.diffs.map((x, i) => [i, x]), run: g.run, back: ["practice", "All practice"], note: g.tap ? `<p class="small muted">Tap the pad or press the space bar. First time on this phone? <a href="#calibrate">Set up tapping</a>.</p>` : g.mic ? `<p class="small muted">This uses your microphone to read your pitch. Nothing is recorded.</p>` : "" }); };
+  V.game = k => { const g = NG.GAMES[k]; if (!g) return V.practice(); return playable({ game: k, title: g.name, intro: g.d, diffs: NG.diffsOf(g), g, run: g.run, back: ["practice", "All practice"], note: g.tap ? `<p class="small muted">Tap the pad or press the space bar. First time on this phone? <a href="#calibrate">Set up tapping</a>.</p>` : g.mic ? `<p class="small muted">This uses your microphone to read your pitch. Nothing is recorded.</p>` : "" }); };
   V.quiz = n => { n = +n; const st = NG.mine(); if (n > st.reach) return locked(n); return playable({ game: "quiz", title: `Level ${n} quiz`, intro: `Ten questions. ${st.rules.quizPass} passes.${n > 1 ? " Two of them come from earlier levels." : ""}`, diffs: [[n, L[n - 1].t]], run: (r, d, done) => NG.runQuiz(r, d, done), back: ["level-" + n, "Level " + n] }); };
   V.metronome = () => ({ html: `<section class="stack"><p class="small"><a href="#practice">All practice</a></p><h1>Metronome</h1></section><section id="stage"></section>`, mount: r => NG.metronome(r.querySelector("#stage")) });
   V.jam = () => ({ html: `<section class="stack"><p class="small"><a href="#practice">All practice</a></p><h1>Jam Loops</h1></section><section id="stage"></section>`, mount: r => NG.jam(r.querySelector("#stage")) });
@@ -128,7 +143,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
   };
 
   V.card = () => {
-    const s = S(), st = NG.mine(), rows = Object.keys(NG.GAMES).flatMap(g => NG.GAMES[g].diffs.map((d, i) => ({ g, i, d, b: st.best.find(b => b.game === g && b.diff === i) }))).filter(x => x.b), marks = st.levels.filter(l => l.barnabas).length, mas = st.levels.filter(l => l.sign === "mastery").length;
+    const s = S(), st = NG.mine(), rows = Object.keys(NG.GAMES).flatMap(g => NG.diffsOf(NG.GAMES[g]).map(([i, d]) => ({ g, i, d, b: st.best.find(b => b.game === g && b.diff === i) }))).filter(x => x.b), marks = st.levels.filter(l => l.barnabas).length, mas = st.levels.filter(l => l.sign === "mastery").length;
     return { html: `<h1>My card</h1>${NG.cardHTML(s.me, st)}<section class="stack"><h2>Earned</h2><p>${mas} mastery ${mas === 1 ? "mark" : "marks"}, ${marks} Barnabas ${marks === 1 ? "mark" : "marks"}, ${st.stages.filter(x => x.done).length} of 4 graduations.</p></section>
       <section class="stack"><h2>Scores to beat</h2>${rows.length ? `<div class="scroll"><table><thead><tr><th>Game</th><th>Best</th><th>Plays</th><th>Last scores</th></tr></thead><tbody>${rows.map(x => `<tr><td><a href="#game-${x.g}">${NG.GAMES[x.g].name}</a><br><span class="small muted">${x.d}</span></td><td><strong>${x.b.best}</strong></td><td>${x.b.plays}</td><td style="min-width:9rem">${spark(scoresFor(s.me.id, x.g, x.i)) || "One so far"}</td></tr>`).join("")}</tbody></table></div>` : `<p>Play a game and your scores will show up here.</p><p>${link("practice", "Go to practice")}</p>`}</section>
       <p class="small muted">Ratings start at 40 and come only from your own scores. Harder settings count for more.</p>` };

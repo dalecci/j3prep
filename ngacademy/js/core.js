@@ -62,14 +62,38 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const timingPts = ms => clamp(Math.round(100 - (Math.abs(ms) - 15) * 0.7), 0, 100); // perfect inside 15 ms, nothing past about 160 ms
   // Match taps to expected onsets (seconds). Each tap is used once; extra taps cost points.
   function scoreTaps(expected, taps, win = 0.16) {
-    const used = new Set(); let sum = 0; const errs = [];
+    const used = new Set(), pairs = [], errs = []; let sum = 0; // pairs: ms off for each expected note, or null if missed
     for (const e of expected) {
       let bi = -1, bd = win;
       taps.forEach((t, i) => { const d = Math.abs(t - e); if (!used.has(i) && d <= bd) { bd = d; bi = i; } });
-      if (bi >= 0) { used.add(bi); const ms = (taps[bi] - e) * 1000; errs.push(ms); sum += timingPts(ms); }
+      if (bi >= 0) { used.add(bi); const ms = (taps[bi] - e) * 1000; errs.push(ms); pairs.push(ms); sum += timingPts(ms); } else pairs.push(null);
     }
     const extra = taps.length - used.size;
-    return { score: clamp(Math.round((sum - extra * 25) / expected.length), 0, 100), errs, hits: used.size, extra };
+    return { score: clamp(Math.round((sum - extra * 25) / expected.length), 0, 100), errs, pairs, hits: used.size, extra, extras: taps.filter((_, i) => !used.has(i)) };
+  }
+  // Turns rounds of taps into feedback. Each round: { pairs: [{ pos, ms or null }], extra, score }.
+  function timingReport(rounds) {
+    const all = rounds.flatMap(r => r.pairs), hit = all.filter(p => p.ms !== null), errs = hit.map(p => p.ms), mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+    const total = all.length, hits = hit.length, missed = total - hits, extra = rounds.reduce((a, r) => a + r.extra, 0), score = Math.round(mean(rounds.map(r => r.score)));
+    const locked = errs.filter(e => Math.abs(e) <= 25).length, close = errs.filter(e => Math.abs(e) > 25 && Math.abs(e) <= 60).length, off = hits - locked - close;
+    const lean = median(errs), spread = mean(errs.map(e => Math.abs(e - lean)));
+    // What each round lost, in whole numbers that add up to exactly 100 - score.
+    const lost = rounds.map(r => { const n = r.pairs.length, m = r.pairs.filter(p => p.ms === null).length * 100 / n, t = r.pairs.reduce((a, p) => a + (p.ms === null ? 0 : 100 - timingPts(p.ms)), 0) / n; return { m, x: Math.min(r.extra * 25 / n, 100 - m - t) }; });
+    const loss = { missed: Math.round(mean(lost.map(l => l.m))), extra: Math.round(mean(lost.map(l => l.x))) }; loss.timing = 100 - score - loss.missed - loss.extra;
+    if (loss.timing < 0) { loss[loss.missed ? "missed" : "extra"] += loss.timing; loss.timing = 0; }
+    const size = f => mean(hit.filter(f).map(p => Math.abs(p.ms))), onB = hit.filter(p => p.pos % 4 === 0), offB = hit.filter(p => p.pos % 4), weak = onB.length > 2 && offB.length > 2 ? size(p => p.pos % 4) - size(p => p.pos % 4 === 0) : 0, by = Math.round(Math.abs(lean));
+    let tip, setup = false;
+    if (!hits) tip = "None of your taps landed near a note. Say 1, 2, 3, 4 out loud with the click first, then tap while you say it.";
+    else if (missed / total >= 0.25) tip = `You missed ${missed} of ${total} notes. Count out loud the whole time and tap right as you say each note.`;
+    else if (extra > 2) tip = `You added ${extra} extra taps. Leave the rests empty. It helps to breathe in on each rest.`;
+    else if (by >= 25 && spread < 30) { setup = true; tip = `You're steady, but about ${by} ms ${lean < 0 ? "early" : "late"} almost every time. ${lean < 0 ? "That's rushing. Relax and let the beat come to you." : "That's dragging. Aim for the front of the beat."} If it happens in every game, set up tapping again on this device.`; }
+    else if (weak > 15) tip = "Your beats are tighter than the notes between them. Count the & out loud, and keep it exactly halfway.";
+    else if (spread >= 35) tip = "Your taps land on both sides of the beat. Tap your foot on every beat and keep it going the whole time.";
+    else if (by >= 15) tip = `You lean ${by} ms ${lean < 0 ? "early. Sit back a little." : "late. Lean in a little."}`;
+    else if (score >= 90) tip = "That's tight enough to play with a band. Move up to something harder.";
+    else tip = "You're centered on the beat. Now make each tap as even as the last one.";
+    const good = !hits ? "You finished it. Now you know how it goes." : !missed && !extra && rounds[0].pairs.length > 1 ? "You hit every note with no extras." : locked >= total / 2 ? `${locked} of ${total} taps were locked in.` : by < 15 && hits > 2 ? "Overall you don't rush or drag." : spread < 30 && hits > 2 ? "Your taps are consistent." : `You landed ${hits} of ${total} notes.`;
+    return { score, total, hits, missed, extra, locked, close, off, errs, lean, spread, loss, tip, good, setup };
   }
   const median = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
   // Tempo of a run of taps, by least squares, so one bad tap doesn't decide it.
@@ -108,7 +132,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
     { k: "Theory", g: ["number", "builder", "quiz"] }, { k: "Voice", g: ["sing", "harmony"] },
     { k: "Band", g: ["brain", "cue"] }, { k: "Tech", g: ["techbrain", "freq"] },
   ];
-  const DW = [0.75, 0.9, 1];
+  const DW = { 0: 0.75, 1: 0.9, 2: 1, 10: 0.5, 11: 0.6, 12: 0.7 }; // 10 to 12 are Level 1 rhythm games, played with the chart showing
   // 40 = not started. 99 needs a perfect best at the hardest setting of every game in the group.
   function ratings(best) {
     const a = ATTRS.map(at => {
@@ -155,5 +179,5 @@ var NG = globalThis.NG || (globalThis.NG = {});
   }
   function ytId(u) { const m = String(u).match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/); return m ? m[1] : null; }
 
-  Object.assign(NG, { clamp, pick, shuffle, pc, above, scale, chordNotes, degChord, NUM, KEYS, show, mc, fromRow, numberQ, makeQuiz, timingPts, scoreTaps, median, tempoOf, detectPitch, centsOff, ATTRS, ratings, RULES, standing, dayOf, weekStart, fmtTime, reaches, taskDone, ytId });
+  Object.assign(NG, { clamp, pick, shuffle, pc, above, scale, chordNotes, degChord, NUM, KEYS, show, mc, fromRow, numberQ, makeQuiz, timingPts, scoreTaps, timingReport, median, tempoOf, detectPitch, centsOff, ATTRS, ratings, RULES, standing, dayOf, weekStart, fmtTime, reaches, taskDone, ytId });
 })();

@@ -21,6 +21,8 @@ var NG = globalThis.NG || (globalThis.NG = {});
     return r;
   }
 
+  NG.rig = rig;
+
   // ---------- multiple choice engine: fixed count, or against the clock ----------
   function mcq(root, o, done) {
     const r = rig(), right = { n: 0, bad: 0 }; let i = 0, left = o.seconds || 0, cur, locked = false, bus = null;
@@ -50,44 +52,16 @@ var NG = globalThis.NG || (globalThis.NG = {});
   // ---------- tap engine ----------
   function tapUI(root, r, label = "Tap") {
     root.innerHTML = `<p class="gbig" id="gmsg" role="status"></p><button type="button" class="tap" id="gtap">${label}</button><p class="gsay" id="ginfo"></p>`;
-    const el = { msg: t => { root.querySelector("#gmsg").textContent = t; }, info: t => { root.querySelector("#ginfo").textContent = t; }, taps: [], ontap: null };
+    const el = { msg: t => { root.querySelector("#gmsg").textContent = t; }, info: t => { root.querySelector("#ginfo").textContent = t; }, taps: [], ontap: null, btn: root.querySelector("#gtap") };
     const b = root.querySelector("#gtap"), hit = e => { e.preventDefault(); const t = A.tapTime(e); el.taps.push(t); b.classList.add("hit"); setTimeout(() => b.classList.remove("hit"), 90); if (el.ontap) el.ontap(t); };
     r.on(b, "pointerdown", hit);
     r.on(document, "keydown", e => { if ((e.code === "Space" || e.code === "Enter") && !e.repeat) hit(e); else if (e.code === "Space") e.preventDefault(); });
-    b.focus(); return el;
+    b.focus({ preventScroll: true }); return el;
   }
+  NG.tapUI = tapUI;
+  // Every setting of a game as [difficulty saved with the score, label].
+  NG.diffsOf = g => g.two ? [...g.diffs.map((x, i) => [10 + i, `Level 1 with the chart, ${x.toLowerCase()}`]), ...g.diffs.map((x, i) => [i, `Level 2 ears only, ${x.toLowerCase()}`])] : g.diffs.map((x, i) => [i, x]);
   const early = ms => Math.abs(ms) < 15 ? "right on it" : `${Math.abs(Math.round(ms))} ms ${ms < 0 ? "early" : "late"}`;
-
-  function silent(root, diff, done) {
-    const r = rig(), ui = tapUI(root, r), bars = [1, 2, 4][diff], bpm = [80, 80, 60][diff], b = 60 / bpm, res = [];
-    const bus = r.bus(); let n = 0;
-    (function round() {
-      if (n >= 5) { const s = Math.round(avg(res.map(x => x.p))); r.stop(); return done({ score: s, detail: `Average miss: ${Math.round(avg(res.map(x => Math.abs(x.ms))))} ms` }); }
-      const t0 = A.now() + 0.6, target = t0 + (4 + bars * 4) * b; let got = null; ui.ontap = null;
-      ui.msg(`Round ${n + 1} of 5: listen`); ui.info(`One bar of click at ${bpm} BPM, then ${bars} silent. Tap the next beat one.`);
-      for (let k = 0; k < 4; k++) A.click(bus, t0 + k * b, k === 0);
-      r.at(t0 + 3.6 * b, () => { ui.msg("Silence. Keep counting."); ui.ontap = t => { if (got === null && t > t0 + 4 * b) { got = t; judge(); } }; });
-      r.at(target + 2 * b, () => { if (got === null) judge(); });
-      let judged = false;
-      function judge() {
-        if (judged) return; judged = true; ui.ontap = null; const ms = got === null ? 999 : (got - target) * 1000, p = got === null ? 0 : NG.timingPts(ms);
-        res.push({ ms: Math.min(999, Math.abs(ms)), p }); n++;
-        const reveal = Math.max(target, A.now()) + 0.05; A.click(bus, Math.max(target, A.now()), true); // you hear where beat one really was
-        r.at(reveal, () => { ui.msg(got === null ? "No tap" : early(ms)); ui.info(`${p} points`); }); r.at(reveal + 1.6, round);
-      }
-    })();
-    return r.stop;
-  }
-
-  function tap(root, diff, done) {
-    const r = rig(), ui = tapUI(root, r), sub = [1, 2, 4][diff], bpm = pick([72, 80, 88, 96]), b = 60 / bpm, bus = r.bus(), t0 = A.now() + 0.6, start = t0 + 4 * b, exp = [];
-    for (let k = 0; k < 20; k++) A.click(bus, t0 + k * b, k % 4 === 0);
-    for (let k = 0; k < 16 * sub; k++) exp.push(start + k * b / sub);
-    ui.msg("Listen for one bar"); ui.info(`${bpm} BPM. Then tap ${["every beat", "eighth notes", "sixteenth notes"][diff]} for four bars.`);
-    r.at(start - b * 0.6, () => { ui.taps.length = 0; ui.msg("Tap"); });
-    r.at(start + 16 * b + 0.1, () => { const s = NG.scoreTaps(exp, ui.taps, Math.min(0.16, b / sub / 2)); r.stop(); done({ score: s.score, detail: s.errs.length ? `You were mostly ${early(NG.median(s.errs))}` : "No taps landed" }); });
-    return r.stop;
-  }
 
   function keeper(root, diff, done) {
     const r = rig(), ui = tapUI(root, r), bars = [4, 8, 16][diff], bpm = pick([68, 76, 84, 92, 100]), b = 60 / bpm, bus = r.bus(), t0 = A.now() + 0.6, quiet = t0 + 8 * b, end = quiet + bars * 4 * b;
@@ -101,26 +75,6 @@ var NG = globalThis.NG || (globalThis.NG = {});
     });
     return r.stop;
   }
-
-  // Patterns are positions on a 16-step bar.
-  const PAT = [[[0, 4, 8, 12], [0, 4, 6, 8, 12], [0, 2, 4, 8, 12], [0, 4, 8, 10, 12], [0, 8, 10, 12, 14], [0, 2, 4, 6, 8, 12]],
-    [[0, 6, 8, 12], [0, 4, 10, 14], [2, 6, 8, 12], [0, 6, 12, 14], [0, 2, 6, 10, 12], [0, 4, 6, 10, 14]],
-    [[0, 3, 6, 10, 12], [0, 3, 4, 7, 8, 12], [0, 2, 3, 6, 8, 11, 14], [0, 3, 6, 8, 11, 14], [0, 1, 2, 4, 8, 10, 11, 12], [2, 3, 6, 8, 11, 12]]];
-  function echo(root, diff, done) {
-    const r = rig(), ui = tapUI(root, r), bpm = [80, 84, 76][diff], b = 60 / bpm, bus = r.bus(), pats = NG.shuffle(PAT[diff]).slice(0, 4), res = []; let n = 0;
-    (function round() {
-      if (n >= 4) { r.stop(); return done({ score: Math.round(avg(res)), detail: `Rhythms: ${res.join(", ")}` }); }
-      const t0 = A.now() + 0.6, you = t0 + 8 * b, exp = pats[n].map(x => you + x * b / 4);
-      for (let k = 0; k < 12; k++) A.click(k < 4 ? bus : soft, t0 + k * b, k % 4 === 0);
-      pats[n].forEach(x => A.wood(bus, t0 + 4 * b + x * b / 4));
-      ui.msg(`Rhythm ${n + 1} of 4: count in`); ui.info("Hear one bar, then tap it back in the next bar.");
-      r.at(t0 + 3.8 * b, () => ui.msg("Listen")); r.at(you - b * 0.4, () => { ui.taps.length = 0; ui.msg("Your turn"); });
-      r.at(you + 4 * b + 0.1, () => { const s = NG.scoreTaps(exp, ui.taps).score; res.push(s); n++; ui.msg(`${s} points`); r.after(1.3, round); });
-    })();
-    return r.stop;
-  }
-  let soft = null; // quiet click bus, made per run below
-  const echoRun = (root, d, done) => { soft = A.bus(0.35); const s = echo(root, d, x => { soft.kill(); done(x); }); return () => { soft.kill(); s(); }; };
 
   function cue(root, diff, done) {
     const r = rig(), ui = tapUI(root, r, "Signal"), len = [4, 8, 16][diff], bpm = 96, b = 60 / bpm, res = []; let n = 0;
@@ -253,9 +207,9 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const freq = (root, d, done) => { const set = [[100, 1000, 8000], [100, 400, 1600, 6400], [63, 125, 250, 500, 1000, 2000, 4000, 8000]][d], f = x => x >= 1000 ? x / 1000 + " kHz" : x + " Hz"; return mcq(root, { count: 10, next() { const x = pick(set); return { q: "Plain sound first, then one range gets boosted. Which one?", o: set.map(f), a: set.indexOf(x), play(b, t) { const s = A.ctx.createBufferSource(), e = A.ctx.createBiquadFilter(), g = A.ctx.createGain(); s.buffer = A.noiseBuf(); s.loop = true; e.type = "peaking"; e.frequency.value = x; e.Q.value = 1.6; e.gain.setValueAtTime(0, t); e.gain.setValueAtTime([15, 13, 12][d], t + 1.4); g.gain.value = 0.16; s.connect(e); e.connect(g); g.connect(b); s.start(t); s.stop(t + 3.4); } }; } }, done); };
 
   NG.GAMES = {
-    silent: { name: "Silent Bar", cat: "Rhythm", d: "The click disappears. Tap exactly where beat one comes back.", diffs: ["1 silent bar", "2 silent bars", "4 silent bars"], run: silent, tap: 1 },
-    tap: { name: "Lock to the Click", cat: "Rhythm", d: "Tap with the metronome and see how tight you are.", diffs: ["Quarter notes", "Eighth notes", "Sixteenth notes"], run: tap, tap: 1 },
-    echo: { name: "Rhythm Echo", cat: "Rhythm", d: "Hear a one-bar rhythm, then tap it back.", diffs: ["Straight", "Syncopated", "Sixteenths"], run: echoRun, tap: 1 },
+    silent: { name: "Silent Bar", cat: "Rhythm", d: "The click disappears. Tap exactly where beat one comes back.", diffs: ["1 silent bar", "2 silent bars", "4 silent bars"], tap: 1 },
+    tap: { name: "Lock to the Click", cat: "Rhythm", d: "Tap with the metronome and see how tight you are.", diffs: ["Quarter notes", "Eighth notes", "Sixteenth notes"], tap: 1 },
+    echo: { name: "Rhythm Echo", cat: "Rhythm", d: "Hear a one-bar rhythm, then tap it back.", diffs: ["Straight", "Syncopated", "Sixteenths"], tap: 1 },
     keeper: { name: "Tempo Keeper", cat: "Rhythm", d: "The click leaves and you hold the tempo alone. It measures your drift.", diffs: ["4 bars", "8 bars", "16 bars"], run: keeper, tap: 1 },
     sing: { name: "Sing the Note", cat: "Voice", d: "You hear the root. Sing the note on screen and hold it.", diffs: ["Root and 5th", "Chord notes", "Any scale note, no names"], run: sing, mic: 1 },
     harmony: { name: "Hold Your Line", cat: "Voice", d: "Sing the harmony while the chords move under you.", diffs: ["With a guide note", "Chords only", "Melody pulling at you"], run: harmony, mic: 1 },
