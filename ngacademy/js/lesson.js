@@ -62,6 +62,9 @@
     const m = NG.MORE[k];
     root.querySelectorAll("[data-ex]").forEach(f => { const x = m.read[+f.dataset.ex][2], n = f.querySelector(".nota"); if (n) f._chart = NG.noteChart(n, x.r.map((notes, i) => ({ notes, grid: Math.max(...x.r.map(b => b.length)) > 8 ? 4 : 2, first: i === 0 }))); f.querySelector(".exh .btn").onclick = () => play(f, x); f.querySelectorAll("[data-c]").forEach(b => b.onclick = () => play(f, x, +b.dataset.c)); });
     root.querySelectorAll(".chk").forEach(q => q.querySelectorAll("button").forEach(b => b.onclick = () => { const c = m.check[+q.dataset.q], ok = b.dataset.o === "0"; q.querySelectorAll("button").forEach(o => { o.disabled = true; o.classList.toggle("ok", o.dataset.o === "0"); o.classList.toggle("no", o === b && !ok); }); q.querySelector(".why").innerHTML = `<b>${ok ? "Yes." : "Not quite."}</b> ${c[4]}`; }));
+    // Checked steps stay checked for the day, so a trip to a game doesn't clear them.
+    const day = NG.dayOf(new Date()), got = NG.local.get("ng-plan", {}), ticks = got.day === day ? got : { day }, boxes = [...root.querySelectorAll(".plan input")];
+    boxes.forEach((b, i) => { b.checked = (ticks[k] || []).includes(i); b.onchange = () => { ticks[k] = boxes.flatMap((x, j) => x.checked ? [j] : []); NG.local.put("ng-plan", ticks); }; });
     return () => { if (current) current.stop(); };
   };
 })();

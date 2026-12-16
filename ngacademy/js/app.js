@@ -11,10 +11,27 @@
   function login(err) {
     if (cleanup) { cleanup(); cleanup = null; }
     app.innerHTML = `<div class="login"><img src="icon.svg" alt="" width="64"><div><h1>NextGen Worship Music Academy</h1><p>Learn it, practice it, beat your best.</p></div><form id="lf"><label for="lc">Your sign-in code</label><input id="lc" autocomplete="off" autocapitalize="characters" spellcheck="false" required>${err ? `<p role="alert" class="chip bad" style="white-space:normal">${esc(err)}</p>` : ""}<button class="btn">Sign in</button></form>${store.live ? `<p class="small muted">Lost your code? Ask a leader for a new one.</p>` : `<div class="panel stack"><h2>Try the demo</h2><p class="small">Sample students, saved only in this browser.</p><div class="row"><button class="btn ghost" data-demo="LEADER">Open as a leader</button><button class="btn ghost" data-demo="DEMO-0001">Open as a student</button></div></div>`}</div>`;
-    const go = async c => { try { if (!(await store.login(c))) return login("That code didn't work. Check it and try again."); await store.refresh(); location.hash = ""; render(); } catch (e) { login("We couldn't reach the server. Check your connection and try again."); } };
+    const go = async c => { try { if (!(await store.login(c))) return login("That code didn't work. Check it and try again."); await store.refresh(); trail = []; location.hash = ""; render(); } catch (e) { login("We couldn't reach the server. Check your connection and try again."); } };
     document.getElementById("lf").onsubmit = e => { e.preventDefault(); go(document.getElementById("lc").value); };
     app.querySelectorAll("[data-demo]").forEach(b => b.onclick = () => go(b.dataset.demo));
   }
+
+  // ---------- where you came from. Each stop is { h: address, t: title, y: scroll position }. Kept for this visit, so a refresh doesn't lose it. ----------
+  const TK = "ng-trail", PARENT = { level: () => "path", lesson: a => "level-" + a[0], quiz: a => "level-" + a[0], game: () => "practice", metronome: () => "practice", jam: () => "practice", calibrate: () => "practice", songs: () => "game-highway", video: () => "videos", student: () => "team" };
+  let trail = []; try { trail = JSON.parse(sessionStorage.getItem(TK)) || []; } catch (e) {}
+  const keepTrail = () => { try { sessionStorage.setItem(TK, JSON.stringify(trail)); } catch (e) {} };
+  // Call before the screen is replaced. Returns the scroll position to go back to, or null for a new screen.
+  function step(h) {
+    const top = trail[trail.length - 1], under = trail[trail.length - 2]; if (top && top.h === h) return null;
+    if (top) top.y = scrollY; if (under && under.h === h) { trail.pop(); return under.y || 0; }
+    trail.push({ h, t: "", y: 0 }); if (trail.length > 40) trail.shift(); return null;
+  }
+  const behind = (name, args) => { const u = trail[trail.length - 2]; if (u) return u; const p = PARENT[name] ? PARENT[name](args) : lead() ? "team" : "home"; return trail[trail.length - 1].h === p ? null : { h: p, t: "" }; };
+  const goBack = () => {
+    if (document.querySelector("main.playing")) return render(); // stops the game and shows its start screen
+    const [name, ...args] = parse(), b = behind(name, args); if (!b) return; if (trail.length < 2) trail.unshift({ h: b.h, t: b.t, y: 0 });
+    location.replace("#" + b.h);
+  };
 
   // ---------- drawing ----------
   function parse() {
@@ -27,12 +44,14 @@
     if (cleanup) { cleanup(); cleanup = null; } NG.sounding = false;
     const [name, ...args] = parse();
     if (["level", "quiz", "lesson"].includes(name) && !(args[0] >= 1 && args[0] <= 10 && (name !== "lesson" || (args[1] >= 1 && args[1] <= 3)))) { location.hash = "path"; return; }
-    route = name; const v = NG.views[name](...args), un = NG.unread(), y = scrollY, nav = NAV[lead() ? "leader" : "student"], tab = TAB[name] || name;
+    const home = lead() ? "team" : "home", returnTo = step(name === home ? home : location.hash.slice(1)); route = name; const v = NG.views[name](...args), un = NG.unread(), y = scrollY, nav = NAV[lead() ? "leader" : "student"], tab = TAB[name] || name, back = behind(name, args);
     app.innerHTML = `${store.live ? "" : `<div class="banner">Demo with sample students. Nothing here is shared. <button class="btn sm ghost" data-act="resetDemo">Reset</button></div>`}<div class="banner" id="unsent" hidden></div>
       <header class="top"><img src="icon.svg" alt=""><b>NextGen</b>${lead() ? "" : `<a href="#messages">Messages${un ? ` (${un})` : ""}</a>`}<button class="btn sm ghost" data-act="logout">Sign out</button></header>
+      ${back ? `<div class="backbar"><button type="button" class="back" data-act="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="to">Back${back.t ? " to " + esc(back.t) : ""}</span><span class="halt">Stop</span></button></div>` : ""}
       <main class="${v.wide ? "wide" : ""}" tabindex="-1">${v.html}</main><nav class="tabs ${lead() ? "many" : ""}" aria-label="Main">${nav.map(([h, t]) => `<a href="#${h}" ${tab === h ? `aria-current="page"` : ""}>${t}${h === "messages" && un ? `<i>${un}</i>` : ""}</a>`).join("")}</nav>`;
     const main = app.querySelector("main"); if (v.mount) cleanup = v.mount(main) || null;
-    if (keep) scrollTo(0, y); else { scrollTo(0, 0); main.focus({ preventScroll: true }); }
+    const here = trail[trail.length - 1], own = nav.find(x => x[0] === name), h1 = main.querySelector("h1"); here.t = own ? own[1] : h1 ? h1.textContent.trim() : ""; keepTrail();
+    if (keep) scrollTo(0, y); else if (returnTo !== null) { main.focus({ preventScroll: true }); scrollTo(0, returnTo); } else { scrollTo(0, 0); main.focus({ preventScroll: true }); }
     const cur = app.querySelector("nav [aria-current]"); if (cur && lead()) cur.scrollIntoView({ block: "nearest", inline: "center" });
     unsent();
   }
@@ -54,7 +73,8 @@
   // ---------- actions ----------
   const stu = id => store.state.students.find(s => s.id === id);
   NG.act = {
-    logout: async () => { await flushTime(); store.logout(); location.hash = ""; login(); },
+    back: goBack,
+    logout: async () => { await flushTime(); store.logout(); trail = []; keepTrail(); location.hash = ""; login(); },
     resetDemo: async () => { store.resetDemo(); await sync(); render(); }, print: () => print(),
     word: async () => { await setProg("word", NG.dayOf(new Date())); render(true); },
     lessonDone: async d => { await setProg(d.key, true); toast("Lesson done"); location.hash = d.next; },
