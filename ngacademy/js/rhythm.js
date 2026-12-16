@@ -162,6 +162,7 @@
     const X = ms => 320 + NG.clamp(ms, -170, 170) * 1.8;
     return `<svg class="meter" viewBox="0 0 640 118" role="img" aria-label="Where your taps landed, from early to late"><rect class="zg" x="${X(-60)}" y="14" width="216" height="70" rx="6"/><rect class="zl" x="${X(-25)}" y="14" width="90" height="70" rx="6"/><path class="sl" d="M14 49H626M320 8V90"/>${errs.map((e, i) => `<circle class="${cls(e)}" cx="${X(e)}" cy="${28 + i * 17 % 43}" r="6.5"/>`).join("")}<text x="14" y="112">Early</text><text x="320" y="112" text-anchor="middle">On the beat</text><text x="626" y="112" text-anchor="end">Late</text></svg>`;
   }
+  NG.timingMeter = meter;
   function result(rounds, o) {
     const R = NG.timingReport(rounds), rows = o.rows || rounds, tile = (n, t, c) => `<div class="tile ${c}"><b>${n}</b><span>${t}</span></div>`;
     const loss = [["Timing", R.loss.timing, "Taps that were early or late"], ["Missed notes", R.loss.missed, "A missed note earns nothing"], ...(o.one ? [] : [["Extra taps", R.loss.extra, "Each one costs a quarter of a note"]])];

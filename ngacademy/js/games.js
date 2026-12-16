@@ -60,7 +60,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
   }
   NG.tapUI = tapUI;
   // Every setting of a game as [difficulty saved with the score, label].
-  NG.diffsOf = g => g.two ? [...g.diffs.map((x, i) => [10 + i, `Level 1 with the chart, ${x.toLowerCase()}`]), ...g.diffs.map((x, i) => [i, `Level 2 ears only, ${x.toLowerCase()}`])] : g.diffs.map((x, i) => [i, x]);
+  NG.diffsOf = g => g.list ? g.list() : g.two ? [...g.diffs.map((x, i) => [10 + i, `Level 1 with the chart, ${x.toLowerCase()}`]), ...g.diffs.map((x, i) => [i, `Level 2 ears only, ${x.toLowerCase()}`])] : g.diffs.map((x, i) => [i, x]);
   const early = ms => Math.abs(ms) < 15 ? "right on it" : `${Math.abs(Math.round(ms))} ms ${ms < 0 ? "early" : "late"}`;
 
   function keeper(root, diff, done) {

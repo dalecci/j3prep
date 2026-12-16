@@ -4,8 +4,8 @@
   const toast = t => { document.querySelectorAll(".toast").forEach(x => x.remove()); const d = document.createElement("div"); d.className = "toast"; d.setAttribute("role", "status"); d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 3500); };
   const lead = () => store.state && store.state.role === "leader";
   const NAV = { student: [["home", "Home"], ["path", "Path"], ["practice", "Practice"], ["videos", "Videos"], ["card", "My card"]], leader: [["team", "Team"], ["rehearsal", "Rehearsal"], ["assign", "Assign"], ["videos", "Videos"], ["messages", "Messages"], ["path", "Course"], ["practice", "Games"], ["settings", "Settings"]] };
-  const LEADER_ONLY = ["team", "student", "rehearsal", "assign", "settings"], STUDENT_ONLY = ["home", "card", "cert"];
-  const TAB = { level: "path", lesson: "path", quiz: "path", cert: "path", game: "practice", metronome: "practice", jam: "practice", calibrate: "practice", video: "videos", student: "team" };
+  const LEADER_ONLY = ["songs", "team", "student", "rehearsal", "assign", "settings"], STUDENT_ONLY = ["home", "card", "cert"];
+  const TAB = { songs: "practice", level: "path", lesson: "path", quiz: "path", cert: "path", game: "practice", metronome: "practice", jam: "practice", calibrate: "practice", video: "videos", student: "team" };
 
   // ---------- sign-in ----------
   function login(err) {
@@ -69,6 +69,8 @@
     delLeader: d => { if (confirm(`Remove ${d.name} as a leader? Their code stops working and they'll be signed out.`)) change("leader_delete", { id: d.id }, "Removed"); },
     pause: d => { const s = stu(d.id); change("student_save", { id: s.id, name: s.name, instrument: s.instrument, active: !s.active }, s.active ? "Paused. Their progress is kept." : "Welcome back"); },
     delStudent: d => { if (confirm(`Delete ${stu(d.id).name} and all their scores, time and messages? This can't be undone. Use Pause to keep their progress.`)) change("student_delete", { id: d.id }, "Deleted"); },
+    editSong: d => { NG.editSong = +d.id || null; render(); },
+    delSong: d => { const all = store.state.settings.songs || [], s = all.find(x => x.n === +d.id); if (s && confirm(`Delete "${s.title}"? Students won't be able to play it anymore.`)) { if (NG.editSong === s.n) NG.editSong = null; change("settings", { vals: { songs: all.filter(x => x !== s) } }, "Deleted"); } },
     csv: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + NG.csv()], { type: "text/csv" })); a.download = `nextgen-${NG.dayOf(new Date())}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
   };
   const CHANGE = {
@@ -82,6 +84,11 @@
     message: f => change("message", { ...who(f.who), body: f.body.trim() }, "Sent"),
     student: f => change("student_save", { name: f.name.trim(), instrument: f.instrument }, "Added. Their code is in the table."),
     leader: f => change("leader_save", { name: f.name.trim() }, "Added. Their code is in the table."),
+    song: async f => {
+      const meter = +f.meter, bpm = Math.max(40, Math.min(180, +f.bpm || 76)), bad = NG.parseChart(f.chart, meter).errors[0]; if (bad) return toast(bad);
+      await sync(); if (!store.state) return; const all = store.state.settings.songs || [], s = { n: +f.n || Math.max(100, ...all.map(x => x.n), store.state.settings.songN || 0) + 1, title: f.title.trim(), key: f.key, bpm, meter, chart: f.chart.trim() }; // numbers are never reused, so old scores stay with the right song
+      const was = NG.editSong; NG.editSong = null; if (!(await change("settings", { vals: { songN: Math.max(s.n, store.state.settings.songN || 0), songs: f.n ? all.map(x => x.n === s.n ? s : x) : [...all, s] } }, f.n ? "Saved" : "Added. It's in Highway now."))) NG.editSong = was;
+    },
     rules: f => change("settings", { vals: { teamLevel: +f.teamLevel, daysNeeded: +f.daysNeeded, dayMinutes: +f.dayMinutes, quizPass: +f.quizPass } }, "Saved"),
     video: async f => { if (!/^https:\/\//i.test(f.url)) return toast("Use a link that starts with https://"); const [l, i] = f.spot ? f.spot.split(".").map(Number) : [null, null], p = { title: f.title.trim(), url: f.url.trim(), level: l, lesson: i, instrument: f.instrument || null, note: f.note.trim() }; if (f.id) p.id = f.id; const was = NG.editVideo; NG.editVideo = null; if (!(await change("video_save", p, "Saved"))) NG.editVideo = was; },
     assign: f => { const [kind, ref] = f.what.split("|"), g = NG.GAMES[ref], v = store.state.videos.find(x => x.id === ref), t = +f.target || 0; if (kind === "text" && !f.title.trim()) return toast("Write what you want them to do"); const base = kind === "game" ? `${g.name}: score ${t} or more` : kind === "video" ? `Watch: ${v.title}` : ""; change("assign", { kind, ref: ref || null, title: f.title.trim() || base, target: kind === "game" ? t : null, due: f.due || null, ...who(f.who) }, "Assigned"); },

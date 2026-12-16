@@ -80,8 +80,9 @@ var NG = globalThis.NG || (globalThis.NG = {});
   };
 
   V.practice = () => {
-    const cats = [...new Set(Object.values(NG.GAMES).map(g => g.cat))];
+    const cats = [...new Set(Object.values(NG.GAMES).map(g => g.cat))].filter(c => c !== "Songs"), hb = topOf(NG.mine(), "highway");
     return { html: `<section class="stack"><h1>Practice</h1><p>Every score is out of 100. The only person you need to beat is you.</p></section>
+      <a class="feature" href="#game-highway"><span class="road" aria-hidden="true">${[1, 5, 6, 4].map(d => `<i class="d${d}"></i>`).join("")}</span><span class="stack"><b>Highway</b><span>Play real worship songs on guitar, keys, bass or drums. Chords come down the road, and you hit them in time.</span><strong>${hb === null ? "Play your first song" : `Your best: ${hb}`}</strong></span></a>
       ${cats.map(c => `<section class="stack"><h2>${c}</h2><div class="games">${Object.keys(NG.GAMES).filter(k => NG.GAMES[k].cat === c).map(gameTile).join("")}</div></section>`).join("")}
       <section class="stack"><h2>Free practice</h2><div class="games"><a href="#metronome"><b>Metronome</b><span class="small muted">With bars that go silent.</span></a><a href="#jam"><b>Jam Loops</b><span class="small muted">Improvise over a loop in any key.</span></a><a href="#calibrate"><b>Set up tapping</b><span class="small muted">Do this once on each phone so rhythm scores are fair.</span></a></div></section>` };
   };
@@ -91,6 +92,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
 
   // Shared by games and quizzes: start screen, run, result against your own best, save.
   const ring = n => `<div class="ring"><svg viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="70"/><circle class="v" cx="80" cy="80" r="70" pathLength="100" stroke-dasharray="${n} 100"/></svg><div class="score">${n}</div></div>`;
+  NG.ring = ring;
   const grade = n => n >= 90 ? "Locked in" : n >= 75 ? "Tight" : n >= 55 ? "Getting there" : n >= 30 ? "Warming up" : "Give it another go";
   function playable({ game, diffs, title, intro, run, back, note, g = {} }) {
     return { html: `<section class="stack intro"><p class="small"><a href="#${back[0]}">${back[1]}</a></p><h1>${title}</h1><p>${intro}</p>${note || ""}</section><section id="stage"></section>`, mount(root) {
@@ -117,7 +119,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
       menu(); return () => { gone = true; NG.playing = false; root.classList.remove("playing"); halt(); };
     } };
   }
-  V.game = k => { const g = NG.GAMES[k]; if (!g) return V.practice(); return playable({ game: k, title: g.name, intro: g.d, diffs: NG.diffsOf(g), g, run: g.run, back: ["practice", "All practice"], note: g.tap ? `<p class="small muted">Tap the pad or press the space bar. First time on this phone? <a href="#calibrate">Set up tapping</a>.</p>` : g.mic ? `<p class="small muted">This uses your microphone to read your pitch. Nothing is recorded.</p>` : "" }); };
+  V.game = k => { const g = NG.GAMES[k]; if (!g) return V.practice(); if (g.view) return g.view(); return playable({ game: k, title: g.name, intro: g.d, diffs: NG.diffsOf(g), g, run: g.run, back: ["practice", "All practice"], note: g.tap ? `<p class="small muted">Tap the pad or press the space bar. First time on this phone? <a href="#calibrate">Set up tapping</a>.</p>` : g.mic ? `<p class="small muted">This uses your microphone to read your pitch. Nothing is recorded.</p>` : "" }); };
   V.quiz = n => { n = +n; const st = NG.mine(); if (n > st.reach) return locked(n); return playable({ game: "quiz", title: `Level ${n} quiz`, intro: `Ten questions. ${st.rules.quizPass} passes.${n > 1 ? " Two of them come from earlier levels." : ""}`, diffs: [[n, L[n - 1].t]], run: (r, d, done) => NG.runQuiz(r, d, done), back: ["level-" + n, "Level " + n] }); };
   V.metronome = () => ({ html: `<section class="stack"><p class="small"><a href="#practice">All practice</a></p><h1>Metronome</h1></section><section id="stage"></section>`, mount: r => NG.metronome(r.querySelector("#stage")) });
   V.jam = () => ({ html: `<section class="stack"><p class="small"><a href="#practice">All practice</a></p><h1>Jam Loops</h1></section><section id="stage"></section>`, mount: r => NG.jam(r.querySelector("#stage")) });

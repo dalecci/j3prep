@@ -130,7 +130,7 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const ATTRS = [
     { k: "Timing", g: ["silent", "tap", "echo", "keeper"] }, { k: "Ear", g: ["interval", "chordear", "melody", "lastchord"] },
     { k: "Theory", g: ["number", "builder", "quiz"] }, { k: "Voice", g: ["sing", "harmony"] },
-    { k: "Band", g: ["brain", "cue"] }, { k: "Tech", g: ["techbrain", "freq"] },
+    { k: "Band", g: ["brain", "cue"], plus: "highway" }, { k: "Tech", g: ["techbrain", "freq"] },
   ];
   const DW = { 0: 0.75, 1: 0.9, 2: 1, 10: 0.5, 11: 0.6, 12: 0.7 }; // 10 to 12 are Level 1 rhythm games, played with the chart showing
   // 40 = not started. 99 needs a perfect best at the hardest setting of every game in the group.
@@ -141,6 +141,8 @@ var NG = globalThis.NG || (globalThis.NG = {});
         if (g === "quiz") return rows.reduce((s, r) => s + r.best, 0) / 10;
         return Math.max(...rows.map(r => r.best * DW[r.diff]));
       });
+      // Highway can stand in for the weaker Band game, so playing it never lowers a rating.
+      if (at.plus) { const h = Math.max(0, ...best.filter(b => b.game === at.plus).map(r => r.best * (r.diff % 10 ? 1 : 0.8))), i = v.indexOf(Math.min(...v)); if (h > v[i]) v[i] = h; }
       return { k: at.k, v: Math.round(40 + 0.59 * v.reduce((x, y) => x + y, 0) / v.length), started: v.some(x => x > 0) };
     });
     return { attrs: a, ovr: Math.round(a.reduce((s, x) => s + x.v, 0) / a.length) };
