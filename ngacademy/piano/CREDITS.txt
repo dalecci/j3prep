@@ -1,0 +1,5 @@
+Piano recordings: Salamander Grand Piano, a Yamaha C5 recorded by Alexander Holm.
+License: Creative Commons Attribution 3.0, https://creativecommons.org/licenses/by/3.0/
+Source: https://github.com/sfzinstruments/SalamanderGrandPiano
+These 17 MP3 files are the copies published with Tone.js (https://github.com/Tonejs/audio).
+Changes: the app trims each note, evens out the loudness, shifts the pitch for the notes in between, and adds a little room sound.
