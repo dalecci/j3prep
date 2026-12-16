@@ -4,12 +4,14 @@ var NG = globalThis.NG || (globalThis.NG = {});
   const LET = "CDEFGAB", INST = ["guitar", "keys", "bass", "drums"], mod = n => ((n % 12) + 12) % 12;
 
   // ---------- chords ----------
-  const QMAP = { "": "", maj: "", M: "", m: "m", min: "m", "-": "m", dim: "dim", "°": "dim", aug: "aug", "+": "aug", sus: "sus4", sus4: "sus4", sus2: "sus2", "2": "add9", add2: "add9", add9: "add9", "7": "7", maj7: "maj7", M7: "maj7", m7: "m7", min7: "m7" };
+  const QMAP = { "": "", maj: "", M: "", m: "m", min: "m", "-": "m", dim: "dim", "°": "dim", aug: "aug", "+": "aug", sus: "sus4", sus4: "sus4", sus2: "sus2", "2": "add9", add2: "add9", add9: "add9", "7": "7", maj7: "maj7", M7: "maj7", m7: "m7", min7: "m7", m9: "m9", min9: "m9", "9": "add9", add4: "add4", add11: "add4", m711: "m711", m7add11: "m711", m11: "m711" };
   function chord(s) {
-    const m = String(s).replace(/♯/g, "#").replace(/♭/g, "b").match(/^([A-G][#b]?)([^/]*)(?:\/([A-G][#b]?))?$/);
+    // Planning Center style: D(add4), G(9), Em7/11. A bare G9 is a different chord (it has a 7th), so it isn't accepted.
+    if (/^[A-G][#b♯♭]?9$/.test(s)) return null;
+    const m = String(s).replace(/♯/g, "#").replace(/♭/g, "b").replace(/[()]/g, "").replace(/m7\/11$/, "m711").match(/^([A-G][#b]?)([^/]*)(?:\/([A-G][#b]?))?$/);
     return m && Object.hasOwn(QMAP, m[2]) ? { root: m[1], q: QMAP[m[2]], bass: m[3] || null } : null;
   }
-  const QN = { add9: "2", sus4: "sus" };
+  const QN = { add9: "2", sus4: "sus", add4: "(add4)", m711: "m7/11" };
   const name = c => c.root + (QN[c.q] ?? c.q) + (c.bass ? "/" + c.bass : "");
   const move = (n, from, to) => NG.above(to, (LET.indexOf(n[0]) - LET.indexOf(from[0]) + 7) % 7, mod(NG.pc(n) - NG.pc(from)));
   const DEG = [1, 1, 2, 3, 3, 4, 4, 5, 6, 6, 7, 7], FLAT = { 1: "♭2", 3: "♭3", 6: "♯4", 8: "♭6", 10: "♭7" };
@@ -36,12 +38,13 @@ var NG = globalThis.NG || (globalThis.NG = {});
       }
       for (let k = 0; k < times; k++) cur.bars.push(...bars);
     });
-    const sections = out.filter(s => s.bars.length);
+    const sections = out.filter(s => s.bars.length), seen = {}; // a section played again gets a number, so feedback points at the right one
+    sections.forEach(s => { const k = seen[s.name] = (seen[s.name] || 0) + 1; if (k > 1) s.name += `, time ${k}`; });
     if (!sections.length && !errors.length) errors.push("Add at least one bar of chords.");
     if (sections.length && !(sections[0].bars[0][0] && sections[0].bars[0][0].b <= 0)) errors.push("The first bar needs a chord on beat one.");
     return { sections, errors };
   }
-  const energy = n => /chorus|refrain|bridge|tag/i.test(n) ? 3 : /intro|soft|breakdown|verse 1\b/i.test(n) ? 1 : 2;
+  const energy = n => /soft|cymbals|hits|breakdown/i.test(n) ? 1 : /build/i.test(n) ? 2 : /chorus|refrain|bridge|tag/i.test(n) ? 3 : /intro|verse 1\b/i.test(n) ? 1 : 2;
 
   function melody(str, start, key, oct = 0) {
     const tonic = NG.pc(key) + (NG.pc(key) > 6 ? 48 : 60) + 12 * oct, SC = [0, 2, 4, 5, 7, 9, 11], out = []; let t = start;
@@ -95,9 +98,9 @@ var NG = globalThis.NG || (globalThis.NG = {});
   }
 
   // ---------- how to play each chord ----------
-  const OPEN = { C: "x32010", D: "xx0232", E: "022100", G: "320003", A: "x02220", F: "133211", Em: "022000", Am: "x02210", Dm: "xx0231", D7: "xx0212", G7: "320001", A7: "x02020", E7: "020100", B7: "x21202", C7: "x32310", Dsus4: "xx0233", Dsus2: "xx0230", Gsus4: "3x0013", Cmaj7: "x32000", Gmaj7: "320002", Fmaj7: "xx3210", Cadd9: "x32030", Gadd9: "320203", Em7: "022030", Dm7: "xx0211", Dmaj7: "xx0222",
+  const OPEN = { Dadd4: "xx0032", Am9: "x05500", Em711: "002030", C: "x32010", D: "xx0232", E: "022100", G: "320003", A: "x02220", F: "133211", Em: "022000", Am: "x02210", Dm: "xx0231", D7: "xx0212", G7: "320001", A7: "x02020", E7: "020100", B7: "x21202", C7: "x32310", Dsus4: "xx0233", Dsus2: "xx0230", Gsus4: "3x0013", Cmaj7: "x32000", Gmaj7: "320002", Fmaj7: "xx3210", Cadd9: "x32030", Gadd9: "320203", Em7: "022030", Dm7: "xx0211", Dmaj7: "xx0222",
     "D/F#": "2x0232", "G/B": "x20003", "C/E": "032010", "A/C#": "x4222x", "E/G#": "4x2400", "C/G": "332010", "G/D": "xx0003", "D/A": "x00232", "F/A": "x03211", "Am/G": "3x2210", "Em/D": "xx0000" };
-  const ES = { "": "022100", m: "022000", "7": "020100", m7: "020000", sus4: "022200", maj7: "021100" }, AS = { "": "x02220", m: "x02210", "7": "x02020", m7: "x02010", sus4: "x02230", sus2: "x02200", maj7: "x02120", dim: "x0121x", aug: "x03221", add9: "x02420" };
+  const ES = { "": "022100", m: "022000", "7": "020100", m7: "020000", sus4: "022200", maj7: "021100", add4: "002100", m9: "020002", m711: "000000" }, AS = { "": "x02220", m: "x02210", "7": "x02020", m7: "x02010", sus4: "x02230", sus2: "x02200", maj7: "x02120", dim: "x0121x", aug: "x03221", add9: "x02420", add4: "x00220", m711: "x00010" };
   function guitarShape(c) { // frets from low E to high E, -1 is muted
     const read = (s, f) => [...s].map(x => x === "x" ? -1 : +x + f), open = OPEN[c.root + c.q + (c.bass ? "/" + c.bass : "")] || OPEN[c.root + c.q]; if (open) return read(open, 0);
     const e = mod(NG.pc(c.root) - 4), a = mod(NG.pc(c.root) - 9); return ES[c.q] && (e <= a || !AS[c.q]) ? read(ES[c.q], e) : read(AS[c.q], a);
